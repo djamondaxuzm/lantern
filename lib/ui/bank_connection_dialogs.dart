@@ -1,0 +1,665 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../app_controller.dart';
+import '../domain/bank_connection_preview.dart';
+import '../domain/models.dart';
+import 'bank_connection_panel.dart';
+import 'ui_components.dart';
+
+Future<void> showBackendSetupDialog(
+  BuildContext context,
+  AppController controller,
+) => showDialog<void>(
+  context: context,
+  builder: (_) => _BackendSetupDialog(controller: controller),
+);
+
+Future<void> beginBankConnection(
+  BuildContext context,
+  AppController controller,
+) async {
+  await _openAuthorization(context, controller, controller.beginBankLink);
+}
+
+Future<bool> _openAuthorization(
+  BuildContext context,
+  AppController controller,
+  Future<Uri> Function() start,
+) async {
+  try {
+    final link = await start();
+    // Bank authorization opens in the system browser, not an embedded page.
+    final safe =
+        link.scheme == 'https' &&
+        (link.host == 'plaid.com' || link.host.endsWith('.plaid.com')) &&
+        link.userInfo.isEmpty;
+    if (!safe || !await launchUrl(link, mode: LaunchMode.externalApplication)) {
+      if (context.mounted) {
+        _notice(
+          context,
+          'The bank authorization page could not be opened. Check your browser, cancel this pending setup, then try connecting again.',
+        );
+      }
+      return false;
+    }
+    if (context.mounted) {
+      _notice(
+        context,
+        'Finish authorizing in your browser, then return and choose Complete connection.',
+      );
+    }
+    return true;
+  } catch (_) {
+    if (context.mounted) {
+      _notice(
+        context,
+        controller.bankSyncError ?? 'Could not start bank authorization. Check your private service settings.',
+      );
+    }
+    return false;
+  }
+}
+
+Future<void> showBankReconnectDialog(
+  BuildContext context,
+  AppController controller,
+) async {
+  final connections = controller.bankConnections;
+  if (connections.isEmpty) {
+    _notice(context, 'There is no active bank connection to repair.');
+    return;
+  }
+  var selected = connections.first.connectionId;
+  var busy = false;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => PopScope(
+        canPop: !busy,
+        child: AlertDialog(
+          title: const Text('Repair bank access'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Use this when an existing bank asks you to sign in again. It updates the existing connection instead of creating a duplicate bank connection.',
+                    style: TextStyle(color: muted, height: 1.6),
+                  ),
+                  const SizedBox(height: 20),
+                  DropdownButtonFormField<String>(
+                    initialValue: selected,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Bank connection',
+                    ),
+                    items: connections
+                        .map(
+                          (connection) => DropdownMenuItem(
+                            value: connection.connectionId,
+                            child: Text(
+                              controller.bankConnectionName(
+                                connection.connectionId,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: busy
+                        ? null
+                        : (value) => update(() => selected = value!),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Complete the secure browser steps, then return to Complete connection. Existing imported history remains saved.',
+                    style: TextStyle(color: muted, fontSize: 12, height: 1.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      update(() => busy = true);
+                      final opened = await _openAuthorization(
+                        context,
+                        controller,
+                        () => controller.beginBankReconnect(selected),
+                      );
+                      if (!context.mounted) return;
+                      if (opened || controller.hasPendingBankConnection) {
+                        Navigator.pop(context);
+                      } else {
+                        update(() => busy = false);
+                      }
+                    },
+              child: Text(busy ? 'Opening…' : 'Continue in browser'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> completeBankConnection(
+  BuildContext context,
+  AppController controller,
+) async {
+  try {
+    final preview = await controller.completeBankLink();
+    if (!context.mounted) return;
+    if (preview == null) {
+      _notice(
+        context,
+        'The bank connection is not finished yet. Complete the browser steps, then try again.',
+      );
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => BankAccountPicker(
+        preview: preview,
+        onConfirm: (keys, kinds) =>
+            controller.confirmBankConnection(keys, accountKinds: kinds),
+        errorMessage: () => controller.bankSyncError,
+        isSandbox: controller.bankEnvironment == 'sandbox',
+        wasConnectionSaved: () => controller.bankConnections.any(
+          (connection) => connection.connectionId == preview.connectionId,
+        ),
+      ),
+    );
+  } catch (_) {
+    if (context.mounted) {
+      _notice(
+        context,
+        controller.bankSyncError ?? 'Could not finish bank setup. Your saved records have not been deleted.',
+      );
+    }
+  }
+}
+
+Future<void> confirmBankDisconnect(
+  BuildContext context,
+  AppController controller,
+) async {
+  final confirm = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Disconnect all banks?'),
+      content: const Text(
+        'This removes bank access from your private service, including authorized connections awaiting account selection, and stops imports. Other devices using that service may also stop syncing. Your imported account and transaction history stays on this device.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Keep connected'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Disconnect banks'),
+        ),
+      ],
+    ),
+  );
+  if (confirm != true) return;
+  try {
+    await controller.disconnectBank();
+  } catch (_) {
+    if (context.mounted) {
+      _notice(
+        context,
+        controller.bankSyncError ?? 'Could not fully disconnect. Review the connection status and try again.',
+      );
+    }
+  }
+}
+
+Future<void> confirmCancelBankSetup(
+  BuildContext context,
+  AppController controller,
+) async {
+  final confirm = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Cancel this bank setup?'),
+      content: const Text(
+        'This stops the current setup flow without revoking completed bank authorization. Authorized connections remain available for recovery through Complete connection. To revoke bank access, use Disconnect all banks. Existing imported history stays saved.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Keep setup'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Cancel setup'),
+        ),
+      ],
+    ),
+  );
+  if (confirm != true) return;
+  try {
+    await controller.cancelBankConnection();
+  } catch (_) {
+    if (context.mounted) {
+      _notice(
+        context,
+        controller.bankSyncError ??
+            'Could not clear bank setup. Please try again.',
+      );
+    }
+  }
+}
+
+void _notice(BuildContext context, String message) =>
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+
+class _BackendSetupDialog extends StatefulWidget {
+  const _BackendSetupDialog({required this.controller});
+  final AppController controller;
+  @override
+  State<_BackendSetupDialog> createState() => _BackendSetupDialogState();
+}
+
+class _BackendSetupDialogState extends State<_BackendSetupDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _address = TextEditingController(
+    text: widget.controller.backendUrl ?? '',
+  );
+  final _key = TextEditingController();
+  bool _busy = false;
+  String? _error;
+  @override
+  void dispose() {
+    _address.dispose();
+    _key.clear();
+    _key.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy || !_form.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final pairingKey = _key.text.trim();
+    _key.clear();
+    try {
+      await widget.controller.configureBankBackend(
+        _address.text.trim(),
+        pairingKey,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = widget.controller.bankSyncError ?? 'Could not connect to the private service. Check its address and paste the pairing key again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
+      title: const Text('Connect your private service'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Use the address and pairing key from your deployed Lantern bank service. This key is for this app; it is not a bank password or Plaid developer secret.',
+                  style: TextStyle(color: muted, height: 1.6, fontSize: 13),
+                ),
+                const SizedBox(height: 20),
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => showDialog<void>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Before connecting'),
+                            content: const Text(
+                              '1. Follow BANK_SETUP.md in the project folder to configure and start your private service. The Windows setup script protects its credentials on your PC.\n\n2. Paste its pairing key here, never your Plaid developer secret. On that same Windows PC, the default address is http://127.0.0.1:8787 for Production or http://127.0.0.1:8788 for Sandbox. A phone needs a private HTTPS route to the service.\n\n3. Authorize a bank and choose accounts to import. Plaid Trial eligibility and connection limits are set by Plaid.\n\nSandbox and Production use separate databases. Switching the service environment opens the matching workspace and preserves the other workspace’s records.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Got it'),
+                              ),
+                            ],
+                          ),
+                        ),
+                  icon: const Icon(Icons.help_outline, size: 17),
+                  label: const Text('Setup instructions'),
+                ),
+                TextFormField(
+                  key: const ValueKey('backend-url'),
+                  controller: _address,
+                  enabled: !_busy,
+                  decoration: const InputDecoration(
+                    labelText: 'Private service URL',
+                    hintText: 'https://your-private-service.example',
+                  ),
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  validator: (value) {
+                    final uri = Uri.tryParse((value ?? '').trim());
+                    final local =
+                        uri != null &&
+                        ['localhost', '127.0.0.1', '::1'].contains(uri.host);
+                    if (uri == null ||
+                        uri.host.isEmpty ||
+                        (uri.scheme != 'https' &&
+                            !(uri.scheme == 'http' && local)) ||
+                        uri.userInfo.isNotEmpty ||
+                        uri.hasQuery ||
+                        uri.hasFragment) {
+                      return 'Use an HTTPS service address without credentials or query parameters.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 18),
+                TextFormField(
+                  key: const ValueKey('backend-pairing-key'),
+                  controller: _key,
+                  enabled: !_busy,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.visiblePassword,
+                  autofillHints: const [],
+                  decoration: const InputDecoration(
+                    labelText: 'Private service pairing key',
+                    helperText: 'Stored using this device’s protected credential storage.',
+                    helperMaxLines: 2,
+                  ),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Paste the pairing key for this installation.'
+                      : null,
+                  onFieldSubmitted: (_) => _save(),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'A remote service needs HTTPS. HTTP is allowed only for a backend running on this same computer through localhost. A phone’s localhost refers to the phone, not your PC.',
+                  style: TextStyle(color: muted, height: 1.5, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Switching between Sandbox and Production opens a separate database. Previously saved records stay in their original workspace.',
+                  style: TextStyle(color: muted, height: 1.5, fontSize: 12),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 16),
+                  BankAlert(message: _error!, error: true),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: Text(_busy ? 'Connecting…' : 'Save private service'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The picker receives only bank metadata and a callback, never secrets.
+class BankAccountPicker extends StatefulWidget {
+  const BankAccountPicker({
+    super.key,
+    required this.preview,
+    required this.onConfirm,
+    required this.errorMessage,
+    this.isSandbox = false,
+    this.wasConnectionSaved,
+  });
+  final BankConnectionPreview preview;
+  final Future<void> Function(Set<String>, Map<String, AccountKind>) onConfirm;
+  final String? Function() errorMessage;
+  final bool isSandbox;
+  final bool Function()? wasConnectionSaved;
+  @override
+  State<BankAccountPicker> createState() => _BankAccountPickerState();
+}
+
+class _BankAccountPickerState extends State<BankAccountPicker> {
+  final _form = GlobalKey<FormState>();
+  late final Set<String> _selected = widget.preview.accounts
+      .where((account) => account.currency == 'USD')
+      .map((account) => account.accountKey)
+      .toSet();
+  late final Map<String, AccountKind> _kinds = {
+    for (final account in widget.preview.accounts)
+      if (account.kind != null) account.accountKey: account.kind!,
+  };
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _save() async {
+    if (_busy || !_form.currentState!.validate()) return;
+    if (_selected.isEmpty) {
+      setState(() => _error = 'Choose at least one supported account.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onConfirm(Set.of(_selected), {
+        for (final key in _selected) key: _kinds[key]!,
+      });
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted && widget.wasConnectionSaved?.call() == true) {
+        _notice(
+          context,
+          widget.errorMessage() ?? 'Your account selection was saved, but its first import could not finish. Use Refresh banks to retry.',
+        );
+        Navigator.pop(context);
+      } else if (mounted) {
+        setState(
+          () => _error = widget.errorMessage() ?? 'The selected accounts could not be imported. Retry from the connection panel.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
+      title: const Text('Choose accounts to import'),
+      content: SizedBox(
+        width: 500,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.isSandbox) ...[
+                  const BankAlert(
+                    message: 'PLAID SANDBOX · These accounts contain simulated data, not real bank activity.',
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                const Text(
+                  'Only selected accounts are imported. Bank accounts stay separate from manual accounts. If you already track this bank manually, reconcile that history first to avoid counting the same activity twice.',
+                  style: TextStyle(color: muted, height: 1.6, fontSize: 13),
+                ),
+                const SizedBox(height: 16),
+                if (widget.preview.accounts.isEmpty)
+                  const Text(
+                    'No accounts are available yet. Complete the bank’s authorization or try again later.',
+                    style: TextStyle(color: muted, height: 1.5),
+                  ),
+                for (final account in widget.preview.accounts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: line),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: _selected.contains(account.accountKey),
+                            onChanged: _busy || account.currency != 'USD'
+                                ? null
+                                : (selected) => setState(() {
+                                    if (selected!) {
+                                      _selected.add(account.accountKey);
+                                    } else {
+                                      _selected.remove(account.accountKey);
+                                    }
+                                  }),
+                            title: Text(
+                              account.name,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${account.institution} · ${account.currency}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          if (account.currency != 'USD')
+                            const Text(
+                              'Not imported: this version only supports USD accounts. No currency conversion is applied.',
+                              style: TextStyle(
+                                color: orange,
+                                fontSize: 12,
+                                height: 1.5,
+                              ),
+                            )
+                          else ...[
+                            Text(
+                              'Bank balance ${formatMoney(account.balanceMinor)} · Retrieved ${formatDate(account.balanceAt.toLocal())}',
+                              style: const TextStyle(
+                                color: muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            DropdownButtonFormField<AccountKind>(
+                              key: ValueKey('bank-kind-${account.accountKey}'),
+                              initialValue: _kinds[account.accountKey],
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Confirm account type',
+                              ),
+                              hint: const Text('Choose account type'),
+                              items:
+                                  const [
+                                        AccountKind.checking,
+                                        AccountKind.savings,
+                                        AccountKind.creditCard,
+                                        AccountKind.cash,
+                                      ]
+                                      .map(
+                                        (kind) => DropdownMenuItem(
+                                          value: kind,
+                                          child: Text(accountKindLabel(kind)),
+                                        ),
+                                      )
+                                      .toList(),
+                              onChanged:
+                                  _busy ||
+                                      !_selected.contains(account.accountKey)
+                                  ? null
+                                  : (kind) => setState(
+                                      () => _kinds[account.accountKey] = kind!,
+                                    ),
+                              validator: (kind) =>
+                                  _selected.contains(account.accountKey) &&
+                                      kind == null
+                                  ? 'Choose the type of this account.'
+                                  : null,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                for (final warning in widget.preview.warnings)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: BankAlert(message: warning),
+                  ),
+                const Text(
+                  'Your bank may provide only part of your history. Review imported transfers, refunds, and credit-card payments before relying on income or spending totals.',
+                  style: TextStyle(color: muted, fontSize: 12, height: 1.6),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 14),
+                  BankAlert(message: _error!, error: true),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Finish later'),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-bank-accounts'),
+          onPressed: _busy || _selected.isEmpty ? null : _save,
+          child: Text(
+            _busy
+                ? 'Importing…'
+                : 'Import ${_selected.length} ${_selected.length == 1 ? 'account' : 'accounts'}',
+          ),
+        ),
+      ],
+    ),
+  );
+}

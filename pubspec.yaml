@@ -1,0 +1,50 @@
+name: cashflow
+description: Lantern, a local-first personal cash-flow tracker for Windows, Android and iOS.
+publish_to: none
+version: 0.2.0+2
+
+environment:
+  sdk: '>=3.13.0 <4.0.0'
+  flutter: '>=3.50.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  sqlite3: ^3.9.1
+  path_provider: ^2.1.6
+  path_provider_platform_interface: ^2.1.3
+  path_provider_windows: ^2.3.0
+  path: ^1.9.1
+  flutter_secure_storage: ^11.2.0
+  url_launcher: ^6.3.3
+  crypto: ^3.0.8
+  file_picker: 13.4.1
+  ffi: ^2.2.0
+  win32: ^6.4.0
+
+dev_dependencies:
+  dart_mcp: ^0.5.2
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_secure_storage_windows: ^4.2.2
+
+dependency_overrides:
+  flutter_secure_storage_windows:
+    path: third_party/flutter_secure_storage_windows
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/branding/lantern-icon.png
+    - licenses/SQLCipher-4.20.0-LICENSE.md
+    - licenses/SQLite-LICENSE.md
+    - licenses/OpenSSL-4.1.0-LICENSE.txt
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher

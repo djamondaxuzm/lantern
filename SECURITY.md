@@ -1,0 +1,168 @@
+# Local storage and recovery
+
+Production databases use SQLCipher. Each database has a random 32-byte key
+stored through `flutter_secure_storage`, separately from its SQLite file.
+Windows uses the signed-in user's protected credential store; Android uses
+Keystore-backed encrypted storage; iOS uses a non-synchronizing, device-bound
+Keychain entry available while unlocked. There is no plaintext fallback.
+Android's automatic cloud backup and device transfer are excluded because an
+encrypted database copied without its device key cannot be opened.
+
+On Windows, both the database and the DPAPI-encrypted secure-storage file keep
+the original `%APPDATA%\dev.djamondaxuzm\Cashflow` support directory. Lantern's
+display-name change does not move either file or change credential identifiers.
+The active Windows secure-storage FFI backend uses that same pinned path-provider
+directory; its old ProductName-derived compatibility fallback is disabled.
+Windows vault operations hold a stable, shared file lock around the complete
+read/write/readback operation, with a five-second contention limit. Waiting is
+asynchronous. A local, licensed patch of `flutter_secure_storage_windows` 4.2.2
+preserves ciphertext on failed reads/decryption/JSON parsing and writes DPAPI
+ciphertext using a flushed staging file and atomic rename. It never interprets
+an IO error as an empty store, deletes an unreadable vault, or retries a failed
+write indefinitely. Encryption and credential identifiers are unchanged. See
+`third_party/flutter_secure_storage_windows/LANTERN_PATCH.md` for provenance and
+the limited patch scope. A leftover staging file from an abrupt termination is
+never used automatically; the last committed live file remains authoritative.
+
+The currently pinned native package is `sqlite3` 3.9.2 with SQLCipher 4.20.0
+Community. Windows/Android/Linux builds link OpenSSL 4.1.0; Apple builds use
+their platform cryptography provider. Both Windows debug and release probes
+reported the expected SQLCipher/OpenSSL versions. This is not a FIPS-certified
+build. License texts and upstream provenance are in `THIRD_PARTY_NOTICES.md`.
+
+Sample, Plaid Sandbox and personal production ledgers use separate files and
+separate vault keys. Temporary Dart key buffers are cleared after opening;
+SQLCipher manages its native key for the connection lifetime. A failed vault
+operation never triggers a key reset or plaintext fallback.
+
+The app checks that the native library is SQLCipher before opening a database.
+SQLite data pages and WAL content are encrypted. Credentials belong in the
+secure vault, not in SQLite, preferences, URLs in logs, or error messages.
+Memory, a compromised operating-system account, and screenshots are outside
+what database encryption protects. This does not promise protection from
+malware already running as the signed-in user.
+
+## Bank-connection boundary
+
+The app stores the private backend address and pairing credential in the OS
+vault. Plaid developer secrets and bank access tokens stay on that backend.
+The pairing credential authorizes its holder to the backend's bank connections;
+this is a private single-owner service, not a multi-user hosted service.
+Remote connections require HTTPS; HTTP is allowed only for local loopback.
+See `BANK_SETUP.md` for the backend's separate Windows DPAPI protection and
+operational requirements. Local database encryption does not encrypt or secure
+an independently deployed backend by itself.
+
+## Upgrading an earlier plaintext database
+
+Close older copies of the app before upgrading. A compatible old database is
+validated before changes, copied using `sqlcipher_export`, and checked for
+integrity, foreign keys and schema identity. App identity/version, tables,
+indexes, triggers and views are preserved. The repository then performs its
+normal schema upgrade. An incompatible database is rejected without resetting it.
+Encryption export and application-schema migration are separate operations;
+changes to either require their own compatibility checks against older fixtures.
+
+A verified encrypted `.encrypted-recovery` snapshot is kept beside the database.
+During conversion, `.encrypting`, `.pre-encryption`, and
+`.encryption-state.json` allow an interrupted verified swap to resume. The marker
+contains only hashes, never a key. Unknown or inconsistent recovery files cause
+an error instead of being overwritten. `.encryption.lock` and `.key.lock` files
+coordinate concurrent processes and contain no secret.
+
+After successful verification, the temporary plaintext original is deleted.
+Normal file deletion does not securely erase old disk blocks, system backups or
+copies made before encryption. Existing external plaintext backups remain the
+owner's responsibility.
+
+## If the database cannot open
+
+1. Close other app copies, unlock the device, and retry.
+2. Keep the database and **all** accompanying recovery/WAL files. Do not delete
+   the secure-storage entries, clear app data, or reinstall as a recovery step.
+3. A missing/corrupt key is never replaced automatically. Restore access to the
+   original device's secure store. The app does not silently create an empty
+   replacement database.
+
+The encrypted recovery snapshot is a migration rollback aid, **not a portable
+backup**: it requires the same key in the original device/account's secure
+store. Losing that key can make both copies unrecoverable. Copying the ordinary
+SQLite file to another computer is not sufficient to move the data. A portable
+backup must be created separately while the original database can still open.
+
+## Portable encrypted backups
+
+The portable-backup format is a full SQLCipher database snapshot protected by a
+separate user passphrase. Format 1 pins SQLCipher compatibility 4, 4096-byte
+pages, PBKDF2-HMAC-SHA512 with 256,000 iterations, and per-page HMAC-SHA512.
+It uses the native SQLCipher exporter and cipher, not application-written
+cryptography. Passphrases require at least 12 characters and at most 1024 UTF-8
+bytes. A fixed format prefix prevents raw-key-shaped passwords from bypassing
+the password derivation function. Passphrases are not saved to preferences or
+the vault; **a forgotten backup passphrase cannot be recovered**.
+
+Exports include ledger entries, account values, import receipts, schedules,
+indexes, views, and triggers in one transactionally consistent snapshot. The
+encrypted manifest records format/schema versions, UTC creation time, workspace
+type and account/entry counts. Device keys and backend pairing credentials are
+outside the database and are never exported. Sample, Sandbox and personal
+backups retain their workspace identity. The user interface caps picked/saved
+documents at 64 MiB; the underlying verifier independently rejects files above
+512 MiB. Files with active journal/WAL content or incompatible schemas are
+rejected rather than guessed at.
+
+Restore checks the password, page authentication, SQLite integrity, foreign
+keys, schema compatibility and manifest counts. It writes a separate database
+encrypted under a new device key, reopens it through the production encryption
+path, and publishes it only after verification. Existing destination files are
+never replaced. The original workspace and backup remain available. Restored
+bank history and reported balances are preserved, but bank connections are
+disabled and their sync cursors/status are cleared. Live bank connection controls
+remain in the main workspace; restored copies cannot currently resume syncing.
+Custom bank-update triggers are retained without
+being fired by this restore-only state change.
+
+A backup is a point-in-time copy, not automatic cloud synchronization. Keep a
+copy outside the source device and keep its passphrase separately. Encryption
+does not prevent loss of the only copy, disclosure of an unlocked app, or
+recovery of passphrases by malware on the device. Dart strings cannot be reliably
+zeroed; the app avoids persisting/logging the passphrase and runs expensive
+snapshot work in the database/background isolate.
+
+A missing individual database key can be recovered through a portable backup
+and a newly generated key. If the entire operating-system vault is unavailable
+or corrupt, Lantern cannot safely store that replacement key. Restore on a
+working device/account or repair the original protected store; the app will not
+delete damaged vault data to force a reset.
+
+Desktop exports choose a folder and generate a fresh dated filename. They never
+open an existing destination for writing. A complete staged file is flushed
+before native no-replacement publication; collisions and partial source failures
+preserve existing files. App database, vault and preferences filenames are not
+accepted as export names. Document-picker exports are capped at 64 MiB. Mobile
+exports use the system document provider outside the app's private data directory
+and propagate provider write failures.
+
+Each restored copy has a separate `recovered-<random ID>.sqlite` file and a new
+device-vault key. A small metadata file under `recovered-workspaces` records its
+ID, source workspace type and local restore time so it remains selectable after
+returning to the main workspace. These files contain no balances or credentials.
+The list is read only when requested; unrelated damaged list metadata cannot
+prevent the currently selected database from opening. Changing workspaces writes
+preferences through a flushed temporary file and rename. Neither switching nor
+restoring deletes the original financial database.
+
+The SQLCipher/migration regression suite uses synthetic temporary databases via
+the official Dart/Flutter MCP. A separate Windows native probe uses a uniquely
+named synthetic vault entry in its own temporary DPAPI storage directory and a
+temporary database, then deletes only its own fixtures.
+It never starts normal app initialization or opens personal databases.
+
+For a release-mode native check, `scripts/Build-Windows-Probe.ps1` builds the
+separate `tool/security_native_probe.dart` entry point into an explicitly marked
+synthetic artifact. Set `CASHFLOW_PORTABLE_DIR` to that folder and run
+`node tool/dart_mcp_client.mjs --packaging`. The check refuses unmarked normal
+app artifacts, checks bundled C++ runtime paths and encrypted vault/database
+round trips, and stops only the process it launched. Build the normal main
+entry point again before producing a consumer release; never distribute the
+synthetic probe folder.
