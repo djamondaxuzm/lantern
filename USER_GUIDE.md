@@ -1,0 +1,195 @@
+# Using Lantern
+
+[← README](README.md) · [Install/update](INSTALL.md) · [Optional bank setup](BANK_SETUP.md)
+
+Lantern tracks **money in, money out, and current account values**. You can use it entirely offline with manual entries and downloaded statements. The current version works in USD.
+
+## Choose your workspace
+
+Open **Settings** to see the active workspace and database path.
+
+| Workspace | Use it for |
+| --- | --- |
+| **Sample workspace** | Exploring fictional accounts and transactions. Choose **Use my own data** to start personal records. |
+| **Personal workspace** | Your own manual records, imports, and optional real bank connections. |
+| **Sandbox workspace** | Simulated Plaid bank data in a separate database. Its banner identifies it as Sandbox. |
+| **Recovered workspace** | A separate offline copy restored from a backup. Use **Return to main workspace** to leave it. |
+
+Switching between sample and personal data preserves both. **Explore sample data** returns to the demonstration workspace. If a Sandbox backend is configured, the corresponding action is **Open Sandbox workspace**; follow the bank setup guide to configure Production for real institutions.
+
+## Bring in your transactions
+
+### 1. Create the destination account
+
+Open **Accounts → Add account**. In a narrow layout, the button is labeled **Account**. Choose the appropriate checking, savings, credit-card, cash, asset, or loan/debt type.
+
+For an account receiving imported history, enter the **balance immediately before the earliest transaction you will import**. Positive balances mean value you own; negative balances mean money owed. A credit card with $500 owed starts at **`-500.00`**.
+
+For example:
+
+| Recorded value | Amount |
+| --- | ---: |
+| Balance before the imported period | $1,000.00 |
+| Imported income | +$2,000.00 |
+| Imported spending | −$300.00 |
+| Resulting current balance | **$2,700.00** |
+
+Entering today's $2,700 balance **and then** importing that same activity would count it twice and produce $4,400. If you already did that, inspect the imported records first, then use the manual account's **Update balance → Save balance** to correct its current signed total. A balance correction does not create income or spending. [Check a statement](#check-a-statement) to verify the imported period separately.
+
+Offline imports go into manual accounts. They do not merge into linked bank accounts. If you later connect the same real account through Plaid, avoid keeping both copies in your totals without resolving the overlap.
+
+### 2. Import a CSV
+
+Download a transaction CSV from your bank, then:
+
+1. Choose **Transactions → Import CSV**, or **Settings → Local data tools → Import CSV**.
+2. Choose the file and its separator. Select **Import into account**.
+3. Map the date and description columns. Select the date format actually used by the file: US, day-first, or ISO. Lantern does not guess ambiguous dates for you.
+4. Map either a signed amount column or separate debit/credit columns. Enable **Positive amounts mean money out** only if that matches the bank's export. Check a familiar deposit and purchase in the file sample.
+5. Optionally map category, note, kind, or status columns. **Save current mapping** lets you reuse a bank's column layout; always check it against a new file.
+6. Choose **Review import**. Review the signs, dates, financial classifications, warnings, and selected rows on every page.
+7. Select **Import _N_ selected** when the selection is correct.
+
+Invalid or unresolved rows cannot be imported until corrected/classified. **Select rows without warnings** helps select eligible records. Possible duplicates stay excluded until you explicitly confirm **Import this row**; confirm only when it represents a separate real transaction.
+
+Import receipts prevent exact-file row replays, including after a record is deleted or an import is undone. Different files can describe the same activity, so still review duplicate warnings. If you select a suspected duplicate and then deselect it, it will not be imported.
+
+### 3. Import an OFX/QFX statement
+
+Choose **Import OFX / QFX**, select the file, choose its **Statement account**, and select the corresponding **Import into manual account** destination. Review the rows and classifications before importing the selected records.
+
+OFX/QFX supplies its own dates, signed amounts, and bank transaction IDs; there is no CSV-style column mapping. Existing IDs are not inserted again or silently overwritten. Source amounts/dates remain read-only after import; you can review their financial classification, category, and notes.
+
+Only supported USD banking and credit-card statements are accepted. Investment statements, correction records, conflicting IDs, unsupported encodings/currencies, and malformed data require review or another export format. An import adds transactions; it does not replace the account's opening balance with a balance printed in the file.
+
+### 4. Add or correct an entry manually
+
+Choose **Add transaction** from Overview or Transactions (**Add** in a narrow layout). Select the account, date, payee, financial type, category, and amount. Use the refund/reversal controls when appropriate; a refund is not ordinary income.
+
+Use a transaction's menu to edit supported manual/CSV records. Bank-linked and OFX facts are read-only; their review form changes classification, category, and notes. A pending entry is excluded from posted totals. Manual entries can be marked posted when they clear; provider-owned pending status comes from its source.
+
+## Read the numbers
+
+| Figure | Meaning |
+| --- | --- |
+| **Money in** | Posted income, less income reversals. |
+| **Net spending** | Posted expenses, less refunds. It can be negative if refunds exceed purchases in the selected period. |
+| **Net cash flow** | Money in minus net spending. |
+| **Current net worth** | Positive account balances minus negative balances across all accounts. It is independent of the cash-flow date/account filters. |
+| **Bank-reported balance** | The balance saved from the provider. Its retrieval timestamp does not promise a live institution update. |
+| **Recorded activity balance** | Opening balance plus recorded posted movements; imported bank history may be incomplete. |
+
+Transfers/card payments, pending entries, and transactions requiring financial classification do not enter income/spending totals. Pending/review counts explain excluded records. Classification does not change a bank's reported balance.
+
+**Last 30 days** includes today and the previous 29 calendar dates. Use date/account filters and search in Transactions to narrow the list. **Export CSV** exports that filtered view; check the filters first. A CSV is readable data, not a full encrypted backup.
+
+On **Overview → Explore insights & history**, you can:
+
+- Compare the selected period with the immediately preceding **equal number of calendar days**. This is not necessarily the previous complete month/year. All time has no previous-period comparison. Incomplete imported history can affect either period.
+- Tap a merchant or category to inspect included transactions. Category drilldowns show the relevant split allocation alongside the original transaction total when they differ.
+- View net-worth points captured on days Lantern actually observed balances. Gaps stay gaps; no history is reconstructed before recording began. Corrections or added accounts can change the series, so it is not an investment-return chart.
+- Review current cards/debt and recurring-payment evidence. Lantern does not infer APRs, payment deadlines, or minimum card payments.
+
+Manual assets and debts need manual valuation updates. There is no automatic property, vehicle, or investment valuation.
+
+## Handle transfers and credit-card payments
+
+A purchase on a card is an **expense**. Paying that card from your checking account is a **transfer**, not another expense. Moving money between your own accounts is also a transfer.
+
+For a new manual movement, choose **Transactions → Transfer money**; it writes both account sides together. Do not add a new transfer if both sides already exist in imported history.
+
+For existing records:
+
+1. Open one transaction's menu and choose **Match transfer**.
+2. Review the proposed other side: a different account, opposite amount, and nearby date. Equal amounts alone do not prove that two records belong together.
+3. Select the correct candidate, inspect both sides, and choose **Confirm match**.
+
+Matching classifies the existing records as transfers without changing their source dates, amounts, or balances. Use **Review match**, or **Accounts → Check statements & transfers → Matched transfers**, to inspect saved matches. If a bank correction changes a source record, the match can require review. Removing a match preserves the transactions and restores earlier classifications when safe.
+
+If only one side is present, classify it as a transfer/card payment when you know what it is. Lantern will not invent the missing side.
+
+## Split categories and automate categorization
+
+**Split a purchase:** open its menu → **Split categories**. Enter positive amounts for at least two categories, making their sum exactly equal the original transaction's magnitude, then **Save split**. Lantern keeps the original direction, date, and total. **Remove split** returns to the parent category. Source corrections can require a split to be repaired.
+
+**Create a merchant rule:** open **Settings → Category rules → Add rule**. Choose exact/contains matching, a category, optional account, and enabled state. Order rules by priority; the first matching enabled rule wins.
+
+Manually chosen and file-supplied categories are protected. For a protected entry you want rules to control, open its editor, keep it free of unsaved changes, and choose **Allow matching rules**. Then use **Preview existing transactions** on the rules page, review the scope and proposed changes, select the intended records, and apply them. Rules change categories only—not amounts, dates, financial types, or unresolved review status.
+
+## Check a statement
+
+Open **Accounts → Check statements & transfers → Check a statement**.
+
+1. Choose the account and the inclusive start/end dates printed on the statement.
+2. Enter its opening balance **immediately before** that period and its closing balance. Use negative balances for debt owed on a credit card.
+3. Choose **Check balances**. Lantern compares the opening balance plus posted movements with the closing balance; pending entries are excluded.
+4. If the difference is not zero, inspect dates, missing records, duplicates, and amounts. Lantern does not insert a balancing transaction.
+5. Once the difference is exactly zero, compare the actual posted entries with the statement and choose **Save verification**.
+
+A matching total alone cannot prove every individual transaction is correct. Saved verifications indicate when the underlying recorded activity changes and needs a recheck.
+
+## Plan future cash
+
+Open **Planning → Add plan** for a bill or expected income. Set its amount, checking/savings/cash account, recurrence, first date, and optional end date. Choose **30 days** or **90 days** to view the estimate.
+
+The forecast starts from saved liquid-account balances and includes only the plans shown. It excludes unentered variable spending, unknown future income, credit limits, and optional asset values. Same-day outflows are considered before inflows for the low-point estimate. Stale bank balances also make the starting point stale.
+
+- Use the plan menu to edit, pause, or delete a plan without changing actual transactions.
+- **Skip occurrence** removes that occurrence from the forecast when it is already reflected in the current balance or will not happen. It does not pay a bill or mark a transaction paid. Restore it from the plan's skipped dates if necessary.
+- Plan card payments from the paying cash account; avoid forecasting both a card purchase and the payment that covers it.
+- Monthly/yearly dates preserve their original day through short months and leap years.
+
+**Insights → Review evidence → Review a new plan** lets you turn a detected pattern into a plan after checking it. Suggestions need repeated posted observations and show amount changes. They do not automatically know whether a subscription has ended. Month-end suggestions may retain a past calendar anchor to avoid date drift; dates before today do not enter the forecast.
+
+## Review changes or undo a mistake
+
+Open **Transactions → Change history**. Supported changes made in this version appear with their affected-entry count. Choose **Undo change** and confirm after reading the description.
+
+Undo checks whether the records or their dependencies have changed. It refuses unsafe overwrites and never replaces bank-owned facts. Some actions are recorded without undo support. Import receipts remain after undo, so reimporting the same file will not silently recreate an undone batch. Change history is not a substitute for a backup.
+
+## Back up and recover
+
+### Create a portable backup
+
+1. Open **Settings → Local data tools → Encrypted backup**.
+2. Enter and confirm a passphrase of at least 12 characters, then choose **Create backup**.
+3. Choose the destination. Lantern displays the saved location; keep that `.lantern-backup` outside the original device as well.
+4. Keep the passphrase separately. A forgotten passphrase cannot be recovered by Lantern.
+
+The backup includes financial records and saved planning/import metadata. Backend pairing credentials and bank access tokens are excluded. Manual backup passphrases are not saved by the app. The current UI limits manually picked/saved backup documents to 64 MiB; see [security details](SECURITY.md) for format limits.
+
+### Enable automatic local backups
+
+Choose **Automatic backups → Choose backup folder**, choose the cadence and number of verified backups to retain, enter/confirm a backup passphrase, then **Save and verify backup**.
+
+Checks run when Lantern opens and after successful changes. “Once a day,” for example, means no more than that cadence when checks occur—not a background job that runs with the app closed. **Back up now** requests a current copy. **Turn off** preserves existing backup files.
+
+The passphrase is stored in this device's protected credential store so automatic backups can run; keep your own separate copy for another computer. Changing the folder or passphrase starts a new collection and keeps the old collection. Rotation only manages verified files owned by that policy. A folder on the same disk alone does not protect against losing the computer.
+
+### Restore without replacing current data
+
+Choose **Restore backup**, select the `.lantern-backup`, enter its passphrase, choose **Verify backup**, and inspect the summary. **Open recovered copy** creates a separate verified workspace. Your original workspace is preserved.
+
+The recovered copy stays offline; saved bank balances may be old. Use **Return to main workspace** for your existing live connections. Reopen restored copies through **Recovered workspaces**. Recovery is also available from the startup error screen if the original database cannot open. See [moving computers and recovery](INSTALL.md#use-another-computer).
+
+## Optional live bank sync
+
+The **Bank sync** panel appears on Accounts/Settings. **Set up bank sync** pairs Lantern with your private backend; **Connect a bank** opens provider-hosted authorization. After completing it, return to Lantern, use **Complete connection**, select accounts, and review the import.
+
+This requires a separately configured Plaid account and running backend; it is not an included hosted service. Follow [BANK_SETUP.md](BANK_SETUP.md). No real bank has been connected in development, and institution availability remains to be verified.
+
+Lantern checks on open/resume and periodically while open. **Refresh banks** requests available updates; the provider and bank control how fresh that data is. Failed sync retains saved records and displays the error. Use **Repair bank access** for an existing authorization rather than repeatedly creating new connections. **Disconnect all banks** explicitly revokes backend access while retaining imported local history.
+
+## When something looks wrong
+
+| What you see | Start here |
+| --- | --- |
+| Balance too high after importing | Check the opening-balance example, duplicated files/accounts, and whether the same activity was entered manually. |
+| Income/spending differs from the account balance | They measure different things: period activity versus a current balance. Check opening balance, filters, pending/review counts, transfers, and refunds. |
+| Credit-card payment inflates spending | Review both sides and classify/match the payment as a transfer. Keep card purchases as expenses. |
+| A category edit does not apply through rules | Its category may be protected. Use **Allow matching rules**, then review the existing-history preview. |
+| Forecast repeats a bill already handled | Skip that planned occurrence if it is already included in today's balance. |
+| A bank balance looks old | Check its retrieval timestamp and sync status; updates can be delayed. |
+| The database cannot open | Preserve the database, key storage, and recovery files. Follow [recovery instructions](SECURITY.md#if-the-database-cannot-open). |
+
+For verification scope and measured performance, see [VALIDATION.md](VALIDATION.md). For technical data flow, see [IMPLEMENTATION.md](IMPLEMENTATION.md).

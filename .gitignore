@@ -41,3 +41,15 @@ backend/.env.*
 backend/data/
 *.dpapi
 bank-credentials.enc*
+
+# Local configuration, dependency caches and private signing material.
+.env
+.env.*
+!.env.example
+node_modules/
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.p12
+*.pfx
+*.keystore

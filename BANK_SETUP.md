@@ -7,26 +7,29 @@ The app is named **Lantern**. `Cashflow` in existing storage folders and `cashfl
 ## Before you start
 
 1. Install **Node.js 24 LTS for Windows** from the [official Node download page](https://nodejs.org/en/download). Select version 24 in the version selector, install its Windows `.msi`, then open a new PowerShell window. The scripts use your installed `node.exe`; they do not depend on Codex or Flutter.
-2. Create your own [Plaid Dashboard account](https://dashboard.plaid.com/signup), verify your email, and apply for its **Trial plan**. Complete the Link setup requested by Plaid before connecting a real bank. Use the Transactions product.
+2. Create your own [Plaid Dashboard account](https://dashboard.plaid.com/signup), verify your email, and obtain **Production access with the Transactions product** under a plan you are eligible for. Complete the Link setup requested by Plaid before connecting a real bank.
 3. Find your `client_id` and **Production secret** in your Plaid dashboard. Enter the secret only at the hidden setup prompt below. Never put it in chat, a script, GitHub, or an `.env` file.
 
-Plaid currently offers eligible new US/Canadian teams a free Trial with **10 lifetime Production Items**. One Item represents a connection to a financial institution and can contain multiple accounts. Deleting an Item does not restore its slot; requests against existing Trial Items are not capped. Check the dashboard before creating replacements or upgrading, because paid plans have different billing. [Plaid Trial details](https://support.plaid.com/hc/en-us/articles/39994173227159-What-is-the-Plaid-Trial-plan), [pricing and limits](https://plaid.com/docs/account/billing/).
+Check your dashboard for current plan eligibility, product approval, connection limits, and charges before enabling real connections. Lantern does not include a Plaid subscription or guarantee free bank access. One Plaid Item represents an institution connection and can contain multiple accounts. See [Plaid pricing and billing](https://plaid.com/docs/account/billing/).
 
-Sandbox uses fake bank data. A Trial connection to your real bank uses the **production** environment, not sandbox. Bank availability and any institution-specific authorization requirements are determined by Plaid's Link flow.
+Sandbox uses fake bank data. A connection to your real bank uses the **production** environment, not sandbox. Bank availability and institution-specific authorization requirements are determined by Plaid's Link flow. Automated checks use synthetic data; a live connection to your particular bank has not been verified by this project's test suite.
 
 ## Configure and start
 
-For this checkout, paste these commands into PowerShell. If you moved the project, change only the folder in the first line. An administrator window is not required.
+Extract the **whole portable ZIP** before starting. Use the folder containing `Lantern.exe` and `backend\windows`; Node is installed separately. Developers can instead use the root of a source checkout from [djamondaxuzm/lantern](https://github.com/djamondaxuzm/lantern), which requires access to the private repository. Neither Flutter nor a source checkout is needed for the portable app's backend.
+
+Paste these commands into PowerShell and enter that folder's path when prompted, without surrounding quotes. An administrator window is not required.
 
 ```powershell
-Set-Location 'C:\Users\djamo\Documents\Codex\2026-12-04\cashflow'
+$lanternFolder = Read-Host 'Path to the extracted Lantern folder or source checkout'
+Set-Location -LiteralPath $lanternFolder
 node --version
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 & .\backend\windows\Setup-Private-Backend.ps1 -Environment production
 & .\backend\windows\Start-Private-Backend.ps1 -Environment production
 ```
 
-The version should start with `v24.`. Setup asks for your Plaid client ID and hides the secret while you enter it. It creates independent random pairing and encryption keys, protects the configuration with Windows DPAPI, and restricts the data folder to your Windows account and SYSTEM. Setup itself makes **no request to Plaid**. Repeating it keeps the existing keys and connections.
+The version must start with `v24.`: the Windows helper explicitly checks for Node 24.x. Setup asks for your Plaid client ID and hides the secret while you enter it. It creates independent random pairing and encryption keys, protects the configuration with Windows DPAPI, and restricts the data folder to your Windows account and SYSTEM. Setup itself makes **no request to Plaid**. Repeating it keeps the existing keys and connections.
 
 The backend runs in that PowerShell window. Leave it open while syncing; press **Ctrl+C in that window** to stop cleanly. It does not install a Windows service, schedule startup, or open a firewall port. A second start for the same environment is refused.
 
@@ -38,13 +41,14 @@ Get-ChildItem -LiteralPath .\backend\windows -Filter '*.ps1' | Unblock-File
 
 ## Pair the app
 
-In a **second** PowerShell window:
+In a **second** PowerShell window, enter the same folder again:
 
 ```powershell
-Set-Location 'C:\Users\djamo\Documents\Codex\2026-12-04\cashflow'
+$lanternFolder = Read-Host 'Path to the extracted Lantern folder or source checkout'
+Set-Location -LiteralPath $lanternFolder
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
-& .\backend\windows\Get-Private-Backend-Status.ps1
-& .\backend\windows\Copy-Private-Backend-PairingKey.ps1
+& .\backend\windows\Get-Private-Backend-Status.ps1 -Environment production
+& .\backend\windows\Copy-Private-Backend-PairingKey.ps1 -Environment production
 ```
 
 In the app's bank connection settings, enter:
@@ -62,17 +66,17 @@ Opening the app requests updates when the backend is available. Bank data can ar
 
 ## Reconnect, cancel, and recover
 
-Use **Reconnect** when an existing bank needs authorization again. Update mode keeps its existing Item instead of spending another Trial slot. Use the app's recovery action before creating another connection after an interrupted setup.
+Use **Reconnect** when an existing bank needs authorization again. Plaid's [update mode](https://plaid.com/docs/link/update-mode/) reauthorizes the existing Item. Use the app's recovery action before creating another connection after an interrupted setup.
 
 Cancelling account selection stops that setup flow; it does not silently revoke completed bank authorization. The backend keeps encrypted recovery details, attempts to recover any completed authorization, and retries when listing recoverable connections. You can then select that connection or explicitly disconnect it. Cancelling a reconnect never revokes the existing bank.
 
-Plaid makes Hosted Link session results available for a limited period, currently up to six hours after completion. If an older unfinished setup cannot be recovered, review its status in your Plaid dashboard before starting over. A network or disk failure during the token exchange can require manual recovery; the app cannot make that remote operation and a local disk write one atomic transaction. [Plaid Link session API](https://plaid.com/docs/api/link/).
+Hosted Link recovery is subject to Plaid's session availability. If an older unfinished setup cannot be recovered, review its status in your Plaid dashboard before starting over. A network or disk failure during the token exchange can require manual recovery; the app cannot make that remote operation and a local disk write one atomic transaction. See the [Plaid Link session API](https://plaid.com/docs/api/link/) for current behavior.
 
 ## Use a phone with the same backend
 
 `127.0.0.1` on a phone means the phone itself, so the Windows address above will not work there. The PC must remain awake with the backend running, and the phone needs a **private HTTPS route** to it with a trusted certificate. Do not expose port 8787 directly to the internet or disable certificate checking.
 
-One option is a private VPN plus an HTTPS reverse proxy, such as [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve), configured to forward to `http://127.0.0.1:8787`. Restrict access to your own devices, use the resulting HTTPS URL in the phone app, and retain pairing-key authentication. Follow that service's current setup and access-control documentation; the provided scripts do not install or configure it. Keep request bodies and authorization headers out of proxy logs.
+A private VPN and an HTTPS reverse proxy can provide this route to `http://127.0.0.1:8787`. Restrict access to your own devices, use the resulting HTTPS URL in the phone app, and retain pairing-key authentication. The provided scripts do not install or configure this network setup. Keep request bodies and authorization headers out of proxy logs.
 
 Each device still has its own local database. Sharing a backend lets devices fetch the same bank records; it does **not** synchronize manual entries, notes, or categorization changes between their databases. Mobile builds and app signing are separate from this backend setup; these scripts do not publish anything to an app store.
 
@@ -100,6 +104,6 @@ This preserves the pairing key, encryption key, and bank connections. It does no
 
 If a crash leaves an “in use” vault lock, first verify the backend is no longer running. The scripts intentionally do not delete locks automatically or kill unrelated Node processes. Investigate the specific stale lock before removing it; keep the encrypted configuration and vault.
 
-## Optional Sandbox trial
+## Optional Sandbox setup
 
-Use `-Environment sandbox` on **all four scripts** and supply your Sandbox secret. It has its own protected files, keys, and default port **8788**, separate from Production. This is suitable for learning the flow without consuming real Trial Items. No real banking credentials are needed for Sandbox.
+Use `-Environment sandbox` on **all four scripts** and supply your Sandbox secret. It has its own protected files, keys, and default port **8788**, separate from Production. Pair Lantern with `http://127.0.0.1:8788` and the Sandbox pairing key to practice with fake bank data. No real banking credentials are needed for Sandbox.
