@@ -8,46 +8,86 @@ The application is branded **Lantern**, but its Dart package, application IDs,
 credential namespace, and original storage identity remain `cashflow`/`Cashflow`.
 Changing those identifiers requires a data and credential migration.
 
+## Default environment: Ubuntu WSL
+
+Use Ubuntu WSL for routine development: Git, source edits, formatting, backend
+work, and compatible Dart/Flutter MCP checks. This is the owner's project
+preference, also recorded in [AGENTS.md](AGENTS.md). A failed or unavailable Linux
+tool is not permission to switch silently to PowerShell or Windows executables.
+
+Use a **Linux Flutter SDK and Linux Node/Git inside WSL**. Do not point WSL at
+`flutter.bat`, `dart.exe`, or a Windows SDK/cache through `/mnt/c`. Windows builds
+and DPAPI integration checks still need a native Windows toolchain; that is a
+separate, explicitly authorized release step, not the default development path.
+
 ## Toolchain
 
 | Tool | Requirement |
 | --- | --- |
 | Flutter and Dart | `pubspec.yaml` requires Flutter 3.50.0 or newer and Dart `>=3.13.0 <4.0.0`. The recorded Windows validation used Flutter **3.50.2 / Dart 3.14.2**. Use Flutter's bundled Dart SDK. |
-| Windows native tools | Visual Studio with **Desktop development with C++**, MSVC x64 tools, Windows SDK, CMake, and C++ ATL support for the Windows plugins. The recorded build used Visual Studio 2022. VS Code alone is not the native compiler. |
+| Windows native tools, for separately authorized packaging | Visual Studio with **Desktop development with C++**, MSVC x64 tools, Windows SDK, CMake, and C++ ATL support for the Windows plugins. The recorded build used Visual Studio 2022. These are not prerequisites for Git or backend work in WSL. |
 | Git | Required to clone the repository and by Flutter tooling. |
 | Node.js | Use **24.x** for the MCP client and optional private backend. The Windows backend scripts explicitly reject other major versions, even though `backend/package.json` has a broader engine range. |
 
-Follow the official [Flutter Windows setup](https://docs.flutter.dev/platform-integration/windows/setup)
-and [Flutter SDK installation](https://docs.flutter.dev/install) instructions.
+Follow the [Flutter SDK installation](https://docs.flutter.dev/install)
+instructions for Linux when setting up WSL. The
+[Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)
+applies only to the separate Windows packaging toolchain.
 Keep the SDK outside this checkout in a directory your user can write. Initial
 SDK, package, engine, and SQLCipher native-asset downloads need network access;
 a warm rebuild's timing does not represent a first installation.
 
-From PowerShell, with access to the private repository:
+From an Ubuntu WSL terminal, with access to the private repository. If you
+already have the checkout, enter it instead of cloning another copy:
 
-```powershell
+```bash
 git clone https://github.com/djamondaxuzm/lantern.git
-Set-Location -LiteralPath .\lantern
-$env:FLUTTER_ROOT = Read-Host 'Path to the extracted Windows Flutter SDK, without quotes'
-$env:PATH = "$(Join-Path $env:FLUTTER_ROOT 'bin');$env:PATH"
-$env:PUB_CACHE = Join-Path $env:LOCALAPPDATA 'LanternDev\PubCache'
-$env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
+cd lantern
+read -r -p 'Path to your Linux Flutter SDK: ' FLUTTER_ROOT
+export FLUTTER_ROOT
+export PATH="$FLUTTER_ROOT/bin:$PATH"
+export PUB_CACHE="$HOME/.cache/lantern/pub-cache"
+export FLUTTER_SUPPRESS_ANALYTICS=true
+command -v git node flutter dart
 flutter --version
 flutter doctor -v
-flutter devices
 node --version
 flutter pub get
 ```
 
-Resolve the Windows/Visual Studio errors reported by `flutter doctor`; Windows
-must appear in `flutter devices`. If Flutter reports that plugin symlinks need
-Developer Mode, enable it through Windows Settings. Keep `pubspec.lock` checked
-in and start with `pub get`, rather than upgrading dependencies during setup.
+Keep `pubspec.lock` checked in and start with `pub get`, rather than upgrading
+dependencies during setup. Resolve missing Linux dependencies reported by the
+selected tools. Linux desktop preview additionally needs its compiler/build
+dependencies, GTK and secure-storage dependencies, and an available display such
+as WSLg. It is separate from headless source and backend work; no GUI launch is
+needed to edit or publish the repository.
 
 The commands below run from the checkout root. `FLUTTER_ROOT` must remain set in
-that terminal: the MCP client uses it directly, while PowerShell build helpers
-also support Flutter on `PATH`. Their original workspace fallback is a local
-convenience, not a prerequisite for a new clone.
+that terminal because the MCP client uses it directly. Its original workspace
+fallback is a local convenience, not a prerequisite for a new clone.
+
+### Shared Windows checkout
+
+WSL can edit the existing checkout under `/mnt/c`; these are the same files seen
+by Windows. Do not run Windows and WSL package resolution/builds concurrently or
+reuse a Windows `.dart_tool` package configuration as Linux verification evidence.
+Use the Linux SDK/cache and resolve dependencies in the environment doing the
+check. A separate checkout inside the WSL filesystem avoids sharing generated
+tool state and can improve filesystem-heavy operations.
+
+An existing NTFS checkout may contain CRLF files. Until its local Git settings
+are aligned, use these read-only checks to avoid reporting every line ending as
+a source edit:
+
+```bash
+git -c core.autocrlf=true status --short
+git -c core.autocrlf=true diff --check
+git -c core.autocrlf=true diff --stat
+```
+
+Do not normalize the entire checkout, reset files, or overwrite local changes to
+hide those differences. GitHub authentication used inside WSL must work there;
+do not assume Windows credential configuration is automatically shared.
 
 ## Code and data flow
 
@@ -133,9 +173,9 @@ through the repository's Node client. This client starts the SDK's `dart mcp-ser
 over stdio, discovers tool schemas, and calls analysis/test tools. It needs no npm
 dependencies or global editor configuration.
 
-```powershell
-node .\tool\dart_mcp_client.mjs --discover
-node .\tool\dart_mcp_client.mjs
+```bash
+node tool/dart_mcp_client.mjs --discover
+node tool/dart_mcp_client.mjs
 ```
 
 The second command analyzes `lib` and `test`, then runs the Flutter test suite.
@@ -143,10 +183,10 @@ Results are written under `outputs/validation/`, including
 `dart-mcp-checks.json` and test event logs. A failed command or failed test is not
 verification success. Focused checks are available when the change warrants them:
 
-```powershell
-node .\tool\dart_mcp_client.mjs --security
-node .\tool\dart_mcp_client.mjs --ui
-node .\tool\dart_mcp_client.mjs --test-path=test/data/ofx_import_test.dart
+```bash
+node tool/dart_mcp_client.mjs --security
+node tool/dart_mcp_client.mjs --ui
+node tool/dart_mcp_client.mjs --test-path=test/data/ofx_import_test.dart
 ```
 
 A focused run's analyzer scope is narrower than the full run. Widget tests use
@@ -156,25 +196,27 @@ synthetic data and cover responsive workflows; some save preview images under
 The separate financial MCP smoke client exercises the real repository through
 the custom server's stdio protocol, using temporary fixtures only:
 
-```powershell
+```bash
 dart run --verbosity=error tool/mcp_smoke.dart
 ```
 
-`scripts/Configure-Mcp.ps1` can generate machine-local MCP launch configuration
-from the selected SDK. It refuses to overwrite differing configuration. Its
-generated `.codex/config.toml` contains local absolute paths and stays ignored;
-do not commit another developer's machine configuration. `dart_mcp` remains a
-development dependency; neither MCP server is part of the consumer runtime.
+The client selects the Linux Dart executable when run under WSL. Native
+Windows/DPAPI tests are platform-specific; a Linux pass or skip does not verify
+their Windows behavior. Report the actual platform and any skips or unavailable
+checks. The historical Windows results in [VALIDATION.md](VALIDATION.md) are not
+evidence that this revision's WSL suite has run.
+
+`scripts/Configure-Mcp.ps1` is a Windows-only convenience helper, not a WSL setup
+step. The Node MCP client above needs no generated editor config. Local
+`.codex/config.toml` files contain machine paths and stay ignored; do not reuse
+Windows executable paths in a Linux launch configuration or commit another
+developer's configuration. `dart_mcp` remains a development dependency; neither
+MCP server is part of the consumer runtime.
 
 For the private backend's fake-provider checks:
 
-```powershell
-Push-Location -LiteralPath .\backend
-try {
-    node --test
-} finally {
-    Pop-Location
-}
+```bash
+(cd backend && node --test)
 ```
 
 The backend uses Node built-ins, so no npm install is required. These checks do
@@ -182,22 +224,24 @@ not authorize or test a live bank connection. See [VALIDATION.md](VALIDATION.md)
 for recorded counts and limitations instead of treating them as promises for a
 future revision.
 
-## Native security and packaging check
+The Windows helpers in [BANK_SETUP.md](BANK_SETUP.md) protect production secrets
+with Windows DPAPI. They are consumer setup instructions, not a reason to move
+routine development out of WSL. Do not copy real credentials into fixtures or
+invent a plaintext WSL substitute for that protected setup.
+
+## Windows-only native security and packaging check
 
 Changes to the vault, cipher binding, native plugins, runtime DLLs, or storage
 identity need a real native check in addition to fixtures. The dedicated probe
-uses isolated synthetic storage; the normal application does not.
+uses isolated synthetic storage; the normal application does not. These checks
+require Windows and **explicit authorization to leave the WSL development
+workflow**. A Linux Flutter SDK cannot build the Windows runner or exercise DPAPI.
 
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
-& .\scripts\Build-Windows-Probe.ps1
-$env:CASHFLOW_PORTABLE_DIR = Read-Host 'Paste the synthetic probe folder printed above, without quotes'
-try {
-    node .\tool\dart_mcp_client.mjs --packaging
-} finally {
-    Remove-Item Env:\CASHFLOW_PORTABLE_DIR -ErrorAction SilentlyContinue
-}
-```
+For that authorized release step, `scripts/Build-Windows-Probe.ps1` creates the
+isolated probe artifact. Set `CASHFLOW_PORTABLE_DIR` to its printed output folder
+in the Windows verification process, then run the MCP client's `--packaging`
+mode there. Clear that environment variable afterward. These are Windows-only
+references, not commands to execute automatically from WSL.
 
 This checks the real Windows vault, encrypted repository reopen, native library
 loading, and bundled C++ runtime against a separately marked artifact. Its
@@ -209,11 +253,11 @@ after probing. Do not ZIP the raw `build` folder.
 The MCP client's `--runtime` mode launches the normal application and can open
 its normal data. It is not the isolated probe and is not the routine test command.
 
-## Build and run Windows
+## Separately authorized Windows release
 
-```powershell
-& .\scripts\Build-Windows.ps1
-```
+`scripts/Build-Windows.ps1` requires the native Windows Flutter/Visual Studio
+toolchain. Do not call it from WSL as a fallback or assume invoking a Windows
+executable through WSL makes it a Linux build.
 
 The helper gets dependencies, analyzes, runs tests, and explicitly builds
 `lib/main.dart` in release mode. It creates a fresh
@@ -228,13 +272,8 @@ finds application-local Microsoft C++ runtime files through Visual Studio's
 `vswhere`, copies them from `VC/Redist/MSVC`, and verifies their hashes. It never
 harvests runtime DLLs from `System32`.
 
-To launch the normal development application:
-
-```powershell
-& .\scripts\Run-Windows.ps1
-```
-
-This uses the normal local data location. Use tests and the isolated probe when
+The Windows-only `scripts/Run-Windows.ps1` helper launches the normal app and
+uses its normal local data location. Use tests and the isolated probe when
 checking migrations or destructive failure scenarios; do not use personal data
 as a fixture. Keep logs, database files, encrypted vault files, SDK/cache folders,
 builds, signing material, and real credentials out of commits.

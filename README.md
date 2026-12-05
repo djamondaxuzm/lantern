@@ -57,14 +57,9 @@ Read [Storage and security](SECURITY.md) for the protection boundaries and recov
 
 ## Build and development
 
-Lantern uses Flutter/Dart, SQLCipher SQLite, and an optional Node.js private backend. From a source checkout on Windows:
+Lantern uses Flutter/Dart, SQLCipher SQLite, and an optional Node.js private backend. Routine development uses **Ubuntu WSL**, with Linux Git, Node, and Flutter. Follow [Development setup](DEVELOPING.md) for Bash commands, MCP verification, and the separate Linux SDK/cache.
 
-```powershell
-.\scripts\Run-Windows.ps1
-.\scripts\Build-Windows.ps1
-```
-
-The Windows build requires Flutter and Visual Studio's C++ desktop tools, including ATL. Scripts resolve Flutter from `PATH`, `FLUTTER_ROOT`, or the local SDK under `Documents\Codex\tools\flutter`. The build script runs analysis/tests, creates a fresh portable folder, bundles the required x64 runtime, and prints the executable and ZIP paths. `-SkipChecks` is for packaging the same revision after its checks have already passed.
+Producing a Windows executable still requires a native Windows Flutter/Visual Studio toolchain, including C++ ATL. That is a separate release step, not a fallback for ordinary WSL development. The Windows packaging script runs analysis/tests, creates a fresh portable folder, bundles the required x64 runtime and guides, and prints the executable and ZIP paths. `-SkipChecks` is for packaging application code after its checks have already passed.
 
 The offline app does not need Node.js; the optional backend and development MCP client do. Android needs its SDK/JDK; iOS requires macOS/Xcode and signing. The Linux runner is for WSL development and is not release-tested. Internal `cashflow` identifiers and legacy storage paths remain to preserve existing data and keys.
 

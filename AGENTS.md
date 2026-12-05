@@ -1,4 +1,12 @@
-# Cashflow development
+# Lantern development
+
+The owner prefers **Ubuntu WSL for development**. Use WSL for shell commands,
+Git, editing tools, formatting, backend work, and compatible MCP checks. Do not
+silently switch to PowerShell or Windows Dart/Flutter when a command fails or
+takes longer. Windows-native packaging and DPAPI checks require a Windows
+toolchain; explain that limitation and obtain explicit authorization before
+running those Windows-only development steps. This preference is recorded for
+this project, not as a global machine setting.
 
 Use the project MCP interfaces for routine verification instead of clicking through the desktop app.
 
