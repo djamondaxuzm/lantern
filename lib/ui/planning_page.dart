@@ -524,6 +524,7 @@ class _ScheduledItemDialog extends StatefulWidget {
 
 class _ScheduledItemDialogState extends State<_ScheduledItemDialog> {
   final _form = GlobalKey<FormState>();
+  late final String _workspace;
   late final _name = TextEditingController(text: widget.item?.name ?? '');
   late final _amount = TextEditingController(
     text: widget.item == null
@@ -546,6 +547,12 @@ class _ScheduledItemDialogState extends State<_ScheduledItemDialog> {
   bool _busy = false;
   String? _error;
   @override
+  void initState() {
+    super.initState();
+    _workspace = widget.controller.databasePath;
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _amount.dispose();
@@ -560,6 +567,11 @@ class _ScheduledItemDialogState extends State<_ScheduledItemDialog> {
       _error = null;
     });
     try {
+      if (_workspace != widget.controller.databasePath) {
+        throw const FormatException(
+          'The workspace changed. Reopen this plan in the current workspace.',
+        );
+      }
       final item = ScheduledItem(
         id: widget.item?.id ?? '',
         name: _name.text.trim(),
@@ -610,7 +622,9 @@ class _ScheduledItemDialogState extends State<_ScheduledItemDialog> {
     canPop: !_busy,
     child: AlertDialog(
       title: Text(
-        widget.item == null ? 'Add recurring plan' : 'Edit recurring plan',
+        widget.item?.id.isNotEmpty == true
+            ? 'Edit recurring plan'
+            : 'Add recurring plan',
       ),
       content: SizedBox(
         width: 440,

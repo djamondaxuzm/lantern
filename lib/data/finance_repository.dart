@@ -13,7 +13,12 @@ import '../domain/bank_models.dart';
 import '../domain/csv_models.dart';
 import '../domain/schedule_models.dart';
 import '../domain/category_rule_models.dart';
+import '../domain/integrity_models.dart';
+import '../domain/insight_models.dart';
+import '../domain/ofx_models.dart';
+import '../domain/csv_profile.dart';
 import 'csv_codec.dart';
+import 'ofx_codec.dart';
 import '../security/encrypted_database.dart';
 import '../security/portable_backup.dart' as portable;
 
@@ -23,6 +28,14 @@ part 'finance_csv.dart';
 part 'finance_planning_schema.dart';
 part 'finance_schedules.dart';
 part 'finance_category_rules.dart';
+part 'finance_integrity_schema.dart';
+part 'finance_reconciliation.dart';
+part 'finance_splits.dart';
+part 'finance_history.dart';
+part 'finance_transfer_matching.dart';
+part 'finance_insights.dart';
+part 'finance_ofx.dart';
+part 'finance_csv_profiles.dart';
 
 const _insertLedgerSql = '''
   INSERT INTO ledger (id, account_id, occurred_on, payee, category, kind, amount_minor, note, is_pending, transfer_group)
@@ -466,10 +479,14 @@ class _Database {
     try {
       db.execute('PRAGMA busy_timeout = 5000');
       db.execute('PRAGMA foreign_keys = ON');
+      // Grow the main page cache lazily toward 16 MiB to avoid repeatedly
+      // decrypting history/provenance index pages during large atomic imports.
+      // This is a per-connection cache target, not an app-wide memory limit.
+      db.execute('PRAGMA main.cache_size = -16384');
       _validateLegacyDatabase(db);
       final version =
           db.select('PRAGMA user_version').first['user_version'] as int;
-      if (version > 5) {
+      if (version > 6) {
         throw StateError(
           'This database was created by a newer app. Update Lantern to open it.',
         );
@@ -526,6 +543,8 @@ class _Database {
       _migrateAccountKinds();
       _migratePlanningSchema();
       _migrateCategoryRules();
+      _migrateIntegritySchema();
+      _validateLegacyDatabase(db);
       db.execute('PRAGMA journal_mode = WAL');
       db.execute('PRAGMA synchronous = NORMAL');
       // Additive indexes also cover existing v2 databases. They hold no cached
@@ -547,9 +566,67 @@ class _Database {
   final Map<String, _CsvSource> _csvSources = {};
   final Map<String, _CsvPrepared> _csvPreviews = {};
   final Map<String, _CategoryPrepared> _categoryPreviews = {};
+  final Map<String, _ReconciliationPrepared> _reconciliationPreviews = {};
+  final Map<String, _MatchPrepared> _matchPreviews = {};
+  final Map<String, _OfxSource> _ofxSources = {};
+  final Map<String, _OfxPrepared> _ofxPreviews = {};
+  _HistoryContext? _historyContext;
+  int _transactionDepth = 0;
 
   Object? handle(String method, Map<String, Object?> args) => switch (method) {
     'accounts' => _accounts(),
+    'reconciliationPreview' => _previewReconciliation(args),
+    'reconciliationSave' => _saveReconciliation(args),
+    'reconciliations' => _reconciliations(args),
+    'transferCandidates' => _transferCandidates(args),
+    'transferMatchPreview' => _previewTransferMatch(args),
+    'transferMatchConfirm' => _journalMutation(
+      'transferMatch',
+      'Matched existing transfer entries',
+      () => _confirmTransferMatch(args['previewId'] as String),
+      undoable: false,
+    ),
+    'transferMatches' => _transferMatches(args),
+    'transferUnmatch' => _journalMutation(
+      'transferUnmatch',
+      'Unmatched transfer entries',
+      () => _unmatchTransfer(args['id'] as String),
+      undoable: false,
+    ),
+    'transactionSplits' => _transactionSplits(args['id'] as String),
+    'transactionSplitsSet' => _journalMutation(
+      'split',
+      'Set transaction categories',
+      () => _setTransactionSplits(args),
+      undoable: !_isImported(args['id'] as String),
+    ),
+    'transactionSplitsClear' => _journalMutation(
+      'splitClear',
+      'Cleared transaction categories',
+      () => _clearTransactionSplits(args['id'] as String),
+      undoable: !_isImported(args['id'] as String),
+    ),
+    'changeHistory' => _changeHistory(args),
+    'undoChange' => _undoChange(args['id'] as String),
+    'insightCapture' => _captureNetWorthSnapshot(args['now'] as DateTime),
+    'insightLoad' => _loadInsights(args),
+    'insightTransactions' => _insightTransactions(args),
+    'ofxInspect' => _inspectOfx(args),
+    'ofxDiscard' => _discardOfx(args['documentId'] as String),
+    'ofxPreview' => _previewOfx(args),
+    'ofxCommit' => _journalMutation(
+      'ofxImport',
+      'Imported OFX statement',
+      () => _commitOfx(args),
+    ),
+    'ofxClassify' => _journalMutation(
+      'ofxClassify',
+      'Changed OFX classification',
+      () => _classifyOfx(args),
+    ),
+    'csvProfiles' => _listCsvProfiles(),
+    'csvProfileSave' => _saveCsvProfile(args['profile'] as CsvMappingProfile),
+    'csvProfileDelete' => _deleteCsvProfile(args['id'] as String),
     'categoryRules' => _categoryRules(),
     'saveCategoryRule' => _saveCategoryRule(args['rule'] as CategoryRule),
     'deleteCategoryRule' => _deleteCategoryRule(args['id'] as String),
@@ -557,7 +634,12 @@ class _Database {
       args['ids'] as List<String>,
     ),
     'previewCategoryRules' => _previewCategoryRules(args),
-    'commitCategoryRulePreview' => _commitCategoryPreview(args),
+    'commitCategoryRulePreview' => _journalMutation(
+      'categoryRules',
+      'Applied category rules',
+      () => _commitCategoryPreview(args),
+      undoable: false,
+    ),
     'allowCategoryRules' => _allowCategoryRules(args['id'] as String),
     'exportPortableBackup' => portable.exportPortableBackup(
       db,
@@ -568,7 +650,11 @@ class _Database {
     ),
     'csvInspect' => _inspectCsv(args),
     'csvDiscard' => _discardCsv(args['documentId'] as String),
-    'csvClassify' => _classifyCsv(args),
+    'csvClassify' => _journalMutation(
+      'csvClassify',
+      'Changed CSV classification',
+      () => _classifyCsv(args),
+    ),
     'scheduledItems' => _scheduledItems(),
     'saveScheduledItem' => _saveScheduled(args['item'] as ScheduledItem),
     'deleteScheduledItem' => _deleteScheduled(args['id'] as String),
@@ -583,7 +669,11 @@ class _Database {
       true,
     ),
     'csvPreview' => _previewCsv(args),
-    'csvCommit' => _commitCsv(args),
+    'csvCommit' => _journalMutation(
+      'csvImport',
+      'Imported CSV statement',
+      () => _commitCsv(args),
+    ),
     'csvExport' => _exportCsv(args),
     'updateAccountBalance' => _updateAccountBalance(args),
     'report' => _report(
@@ -592,10 +682,26 @@ class _Database {
     ),
     'transactions' => _transactions(args),
     'addAccount' => _addAccount(args),
-    'addEntry' => _addEntry(args),
-    'updateEntry' => _updateEntry(args),
-    'addTransfer' => _addTransfer(args),
-    'deleteEntry' => _deleteEntry(args['id'] as String),
+    'addEntry' => _journalMutation(
+      'manualAdd',
+      'Added transaction',
+      () => _addEntry(args),
+    ),
+    'updateEntry' => _journalMutation(
+      'manualEdit',
+      'Edited transaction',
+      () => _updateEntry(args),
+    ),
+    'addTransfer' => _journalMutation(
+      'manualTransfer',
+      'Created manual transfer',
+      () => _addTransfer(args),
+    ),
+    'deleteEntry' => _journalMutation(
+      'manualDelete',
+      'Deleted transaction',
+      () => _deleteEntry(args['id'] as String),
+    ),
     'seedDemo' => _seedDemo(args['now'] as DateTime),
     'bankState' => _bankState(args['connectionId'] as String),
     'bankStates' => _bankStates(),
@@ -610,7 +716,12 @@ class _Database {
     ),
     'bankDisconnect' => _bankDisconnect(args['connectionId'] as String),
     'bankImport' => _importBank(args['batch'] as BankSyncBatch),
-    'bankClassify' => _classifyImported(args),
+    'bankClassify' => _journalMutation(
+      'bankClassify',
+      'Reviewed bank classification',
+      () => _classifyImported(args),
+      undoable: false,
+    ),
     'bankAccountKind' => _setBankAccountKind(
       args['accountId'] as String,
       args['kind'] as AccountKind,
@@ -630,14 +741,32 @@ class _Database {
   ).join();
 
   T _atomic<T>(T Function() body) {
-    db.execute('BEGIN IMMEDIATE');
+    final depth = _transactionDepth++;
+    final savepoint = 'lantern_nested_$depth';
+    try {
+      db.execute(depth == 0 ? 'BEGIN IMMEDIATE' : 'SAVEPOINT $savepoint');
+    } catch (_) {
+      _transactionDepth--;
+      rethrow;
+    }
     try {
       final result = body();
-      db.execute('COMMIT');
+      db.execute(depth == 0 ? 'COMMIT' : 'RELEASE $savepoint');
       return result;
     } catch (_) {
-      db.execute('ROLLBACK');
+      // A SQLite RAISE(ROLLBACK), I/O failure or interrupt may have already
+      // rolled back the outer transaction. Preserve the original failure.
+      if (db.autocommit) {
+        rethrow;
+      } else if (depth == 0) {
+        db.execute('ROLLBACK');
+      } else {
+        db.execute('ROLLBACK TO $savepoint');
+        db.execute('RELEASE $savepoint');
+      }
       rethrow;
+    } finally {
+      _transactionDepth--;
     }
   }
 
@@ -742,7 +871,7 @@ class _Database {
     final categories = db
         .select('''
       SELECT category, SUM(-amount_minor) AS amount
-      FROM ledger_read WHERE $where AND kind = 'expense' AND is_pending = 0 AND needs_review = 0
+      FROM ledger_allocations WHERE $where AND kind = 'expense' AND is_pending = 0 AND needs_review = 0
       GROUP BY category HAVING SUM(-amount_minor) != 0
       ORDER BY amount DESC, category COLLATE NOCASE
     ''', params)
@@ -789,8 +918,7 @@ class _Database {
     }
     params.addAll([limit + 1, offset]);
     final rows = db.select('''
-      SELECT *, EXISTS(SELECT 1 FROM csv_import_rows c WHERE c.ledger_id = ledger_read.id) AS is_csv_imported,
-        COALESCE((SELECT s.origin IN ('manual','file') FROM ledger_category_state s WHERE s.ledger_id=ledger_read.id),1) AS category_locked
+      SELECT *, ${_entryColumns('ledger_read')}
       FROM ledger_read WHERE $where ORDER BY occurred_on DESC, id DESC LIMIT ? OFFSET ?
     ''', params);
     return LedgerPage(
@@ -812,8 +940,13 @@ class _Database {
     transferGroupId: row['transfer_group'] as String?,
     isImported: row['is_imported'] == 1,
     isCsvImported: row['is_csv_imported'] == 1,
+    isOfxImported: row['is_ofx_imported'] == 1,
     categoryLocked: row['category_locked'] == 1,
     needsReview: row['needs_review'] == 1,
+    splitCount: row['split_count'] as int? ?? 0,
+    isSplitCurrent: row['split_current'] != 0,
+    matchedTransferId: row['matched_transfer_id'] as String?,
+    integrityWarning: row['integrity_warning'] as String?,
   );
 
   Null _addAccount(Map<String, Object?> args) {
@@ -879,6 +1012,7 @@ class _Database {
     PreparedStatement? entryStatement,
     PreparedStatement? categoryStatement,
   }) {
+    _historyTouch(id, isNew: true);
     final values = <Object?>[
       id,
       accountId,
@@ -913,6 +1047,12 @@ class _Database {
           'Bank transaction amounts and dates are read-only. Change its classification instead.',
         );
       }
+      if (db.select('SELECT 1 FROM ofx_import_rows WHERE ledger_id=?', [
+        id,
+      ]).isNotEmpty)
+        throw StateError(
+          'OFX financial facts are read-only. Change the classification instead.',
+        );
       final existing = db.select('SELECT kind FROM ledger WHERE id = ?', [id]);
       if (existing.isEmpty) {
         throw StateError(
@@ -920,17 +1060,20 @@ class _Database {
         );
       }
       final kind = args['kind'] as FlowKind;
+      _requireUnmatched(id);
       if (existing.first['kind'] == 'transfer' || kind == FlowKind.transfer) {
         throw ArgumentError(
           'Delete and recreate a transfer so both accounts stay in balance.',
         );
       }
       final amount = args['amountMinor'] as int;
+      _guardSplitFinancialEdit(id, amount, kind);
       _amount(amount);
       final date = args['occurredOn'] as DateTime;
       _validateDate(date);
       _requireAccount(args['accountId'] as String);
       _requireManualAccount(args['accountId'] as String);
+      _historyTouch(id);
       db.execute(
         '''
         UPDATE ledger SET account_id = ?, occurred_on = ?, payee = ?, category = ?,
@@ -949,6 +1092,7 @@ class _Database {
         ],
       );
       _recordCategory(id, CategoryOrigin.manual);
+      db.execute('DELETE FROM integrity_flags WHERE ledger_id=?', [id]);
     });
     return null;
   }
@@ -997,6 +1141,7 @@ class _Database {
 
   Null _deleteEntry(String id) {
     _atomic(() {
+      _requireUnmatched(id);
       if (_isImported(id)) {
         throw StateError(
           'Bank-imported transactions cannot be deleted locally. Correct the classification instead.',
@@ -1011,6 +1156,20 @@ class _Database {
         );
       }
       final group = rows.first['transfer_group'];
+      final touched = group == null
+          ? [id]
+          : db
+                .select('SELECT id FROM ledger WHERE transfer_group=?', [group])
+                .map((r) => r['id'] as String)
+                .toList();
+      for (final entryId in touched) {
+        _requireUnmatched(entryId);
+        if (_isImported(entryId))
+          throw StateError(
+            'A bank-owned transfer side cannot be deleted locally.',
+          );
+        _historyTouch(entryId);
+      }
       if (group == null) {
         db.execute('DELETE FROM ledger WHERE id = ?', [id]);
       } else {

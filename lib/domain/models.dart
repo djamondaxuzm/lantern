@@ -82,8 +82,13 @@ class LedgerEntry {
     this.transferGroupId,
     this.isImported = false,
     this.isCsvImported = false,
+    this.isOfxImported = false,
     this.categoryLocked = true,
     this.needsReview = false,
+    this.splitCount = 0,
+    this.isSplitCurrent = true,
+    this.matchedTransferId,
+    this.integrityWarning,
   });
 
   final String id;
@@ -98,8 +103,12 @@ class LedgerEntry {
   final String? transferGroupId;
   final bool isImported;
   final bool isCsvImported;
+  final bool isOfxImported;
   final bool categoryLocked;
   final bool needsReview;
+  final int splitCount;
+  final bool isSplitCurrent;
+  final String? matchedTransferId, integrityWarning;
 }
 
 DateTime calendarDate(DateTime date) =>

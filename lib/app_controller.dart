@@ -13,10 +13,15 @@ import 'domain/bank_connection_preview.dart';
 import 'domain/csv_models.dart';
 import 'domain/schedule_models.dart';
 import 'domain/category_rule_models.dart';
+import 'domain/integrity_models.dart';
+import 'domain/insight_models.dart';
+import 'domain/ofx_models.dart';
+import 'domain/csv_profile.dart';
 import 'banking/bank_backend.dart';
 import 'security/database_keys.dart';
 import 'security/secure_vault.dart';
 import 'security/portable_backup.dart';
+import 'security/automatic_backup.dart';
 import 'workspace_recovery.dart';
 
 /// Coordinates views without letting old asynchronous queries overwrite a
@@ -89,6 +94,16 @@ class AppController extends ChangeNotifier {
   List<LedgerEntry> entries = const [];
   List<ScheduledItem> scheduledItems = const [];
   List<CategoryRule> categoryRules = const [];
+  InsightsBundle? insights;
+  bool insightsLoading = false;
+  String? insightsError;
+  String? balanceHistoryError;
+  int _insightsGeneration = 0;
+  bool _insightsRequested = false;
+  int _insightsObservers = 0;
+  AutomaticBackupService? _automaticBackupService;
+  String? _automaticBackupWorkspace;
+  String? automaticBackupError;
   bool hasMore = false;
 
   bool get isDemo => _isDemo;
@@ -105,6 +120,47 @@ class AppController extends ChangeNotifier {
   String get databasePath => _recoveredWorkspaceId != null
       ? recoveredWorkspacePath(_directory, _recoveredWorkspaceId!)
       : _pathFor(_directory, _isDemo, environment: bankEnvironment);
+  AutomaticBackupService get automaticBackups {
+    final path = databasePath;
+    if (_automaticBackupService == null || _automaticBackupWorkspace != path) {
+      final repository = _repository;
+      final kind = workspaceKind;
+      _automaticBackupWorkspace = path;
+      _automaticBackupService = AutomaticBackupService(
+        appDirectory: _directory,
+        workspaceId: p.normalize(p.absolute(path)),
+        workspaceKind: kind,
+        vault: _vault,
+        clock: _clock,
+        exportBackup: (destination, passphrase) {
+          if (_closed || !identical(repository, _repository))
+            throw StateError('This workspace is no longer open.');
+          return repository.exportPortableBackup(
+            destination,
+            passphrase,
+            workspaceKind: kind,
+          );
+        },
+        inspectBackup: FinanceRepository.inspectBackup,
+      );
+    }
+    return _automaticBackupService!;
+  }
+
+  Future<void> checkAutomaticBackup() async {
+    if (_closed) return;
+    final repository = _repository;
+    final result = await automaticBackups.runIfDue();
+    if (!_closed && identical(repository, _repository)) {
+      automaticBackupError = result.error;
+      _notify();
+    }
+  }
+
+  Future<void> _settleAutomaticBackups() async {
+    await _automaticBackupService?.settle();
+  }
+
   int get balanceMinor =>
       accounts.fold(0, (sum, account) => sum + account.balanceMinor);
 
@@ -216,7 +272,7 @@ class AppController extends ChangeNotifier {
       controller._recoveredWorkspaceId = recoveredId;
       controller._recoveredOrigin = recoveredOrigin;
       if (recoveredId == null) await controller._restoreBackend();
-      await controller.refresh();
+      await controller.refresh(captureSnapshot: true);
       return controller;
     } catch (_) {
       await repository.close();
@@ -240,22 +296,49 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool captureSnapshot = false}) async {
     if (_closed) return;
     final generation = ++_generation;
+    final repository = _repository;
     loading = true;
     loadingMore = false;
     error = null;
+    if (_insightsRequested) {
+      ++_insightsGeneration;
+      insights = null;
+      insightsLoading = true;
+      insightsError = null;
+    }
     _notify();
     final range = DateRange.forPeriod(period, now);
     try {
+      // Financial maintenance belongs to the saved workspace, not the current
+      // search/filter request. A newer view must not cancel its history/backup.
+      if (captureSnapshot) {
+        try {
+          await repository.captureNetWorthSnapshot(now);
+          if (!_closed && identical(repository, _repository))
+            balanceHistoryError = null;
+        } catch (exception) {
+          if (!_closed && identical(repository, _repository)) {
+            balanceHistoryError =
+                'Balance history could not be saved: ${_message(exception)}';
+          }
+        }
+        if (!_closed && identical(repository, _repository))
+          await checkAutomaticBackup();
+      }
+      if (_closed ||
+          generation != _generation ||
+          !identical(repository, _repository))
+        return;
       final results = await Future.wait<Object>([
-        _repository.getAccounts(),
-        _repository.report(range, accountId: accountId),
-        _repository.transactions(range, accountId: accountId, search: search),
-        _repository.getBankSyncStates(),
-        _repository.listScheduledItems(),
-        _repository.listCategoryRules(),
+        repository.getAccounts(),
+        repository.report(range, accountId: accountId),
+        repository.transactions(range, accountId: accountId, search: search),
+        repository.getBankSyncStates(),
+        repository.listScheduledItems(),
+        repository.listCategoryRules(),
       ]);
       if (_closed || generation != _generation) return;
       accounts = List.unmodifiable(results[0] as List<Account>);
@@ -266,6 +349,9 @@ class AppController extends ChangeNotifier {
       _bankStates = List.unmodifiable(results[3] as List<BankSyncState>);
       scheduledItems = List.unmodifiable(results[4] as List<ScheduledItem>);
       categoryRules = List.unmodifiable(results[5] as List<CategoryRule>);
+      if (!_closed && generation == _generation && _insightsRequested) {
+        await loadInsights();
+      }
     } catch (exception) {
       if (!_closed && generation == _generation) {
         error = _message(exception);
@@ -273,6 +359,9 @@ class AppController extends ChangeNotifier {
         report = const CashflowReport();
         entries = const [];
         hasMore = false;
+        insights = null;
+        insightsLoading = false;
+        insightsError = _message(exception);
       }
     } finally {
       if (!_closed && generation == _generation) {
@@ -336,11 +425,13 @@ class AppController extends ChangeNotifier {
       );
     saving = true;
     _notify();
-    final future = Future<void>.sync(operation);
+    final future = Future<void>.sync(() async {
+      await operation();
+      if (!_closed) await refresh(captureSnapshot: true);
+    });
     _writeOperation = future;
     try {
       await future;
-      await refresh();
     } finally {
       _writeOperation = null;
       saving = false;
@@ -427,6 +518,156 @@ class AppController extends ChangeNotifier {
   Future<void> deleteEntry(String id) =>
       _mutate(() => _repository.deleteEntry(id));
 
+  Future<T> _workspaceRead<T>(
+    Future<T> Function(FinanceRepository) read,
+  ) async {
+    final repository = _repository;
+    final result = await read(repository);
+    if (_closed || !identical(repository, _repository)) {
+      throw StateError(
+        'The workspace changed. Reopen this view to use the current data.',
+      );
+    }
+    return result;
+  }
+
+  void retainInsights() {
+    ++_insightsObservers;
+    _insightsRequested = true;
+  }
+
+  void releaseInsights() {
+    if (_insightsObservers > 0) --_insightsObservers;
+    if (_insightsObservers == 0) {
+      _insightsRequested = false;
+      ++_insightsGeneration;
+      insightsLoading = false;
+    }
+  }
+
+  Future<void> loadInsights() async {
+    if (_closed) return;
+    final request = ++_insightsGeneration;
+    final generation = _generation;
+    insightsLoading = true;
+    insightsError = null;
+    insights = null;
+    _notify();
+    try {
+      final result = await _workspaceRead(
+        (repository) => repository.loadInsights(
+          DateRange.forPeriod(period, now),
+          now: now,
+          accountId: accountId,
+        ),
+      );
+      if (!_closed &&
+          request == _insightsGeneration &&
+          generation == _generation)
+        insights = result;
+    } catch (exception) {
+      if (!_closed &&
+          request == _insightsGeneration &&
+          generation == _generation)
+        insightsError = _message(exception);
+    } finally {
+      if (!_closed && request == _insightsGeneration) {
+        insightsLoading = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<InsightDetailPage> insightTransactions({
+    required InsightDimension dimension,
+    required String value,
+    required DateRange range,
+    required String? accountId,
+    int offset = 0,
+  }) => _workspaceRead(
+    (repository) => repository.insightTransactions(
+      range,
+      dimension: dimension,
+      value: value,
+      accountId: accountId,
+      offset: offset,
+    ),
+  );
+
+  Future<ReconciliationPreview> previewReconciliation({
+    required String accountId,
+    required DateTime startOn,
+    required DateTime asOf,
+    required int openingBalanceMinor,
+    required int statementBalanceMinor,
+  }) => _workspaceRead(
+    (repository) => repository.previewReconciliation(
+      accountId: accountId,
+      startOn: startOn,
+      asOf: asOf,
+      openingBalanceMinor: openingBalanceMinor,
+      statementBalanceMinor: statementBalanceMinor,
+    ),
+  );
+  Future<void> saveReconciliation(String previewId, {String note = ''}) =>
+      _mutate(() async {
+        await _repository.saveReconciliation(previewId, note: note);
+      });
+  Future<List<SavedReconciliation>> listReconciliations({
+    String? accountId,
+    int offset = 0,
+  }) => _workspaceRead(
+    (repository) =>
+        repository.listReconciliations(accountId: accountId, offset: offset),
+  );
+  Future<List<TransferCandidate>> transferCandidates(String entryId) =>
+      _workspaceRead((repository) => repository.transferCandidates(entryId));
+  Future<TransferMatchPreview> previewTransferMatch(
+    String firstId,
+    String secondId,
+  ) => _workspaceRead(
+    (repository) => repository.previewTransferMatch(firstId, secondId),
+  );
+  Future<void> confirmTransferMatch(String previewId) => _mutate(() async {
+    await _repository.confirmTransferMatch(previewId);
+  });
+  Future<List<MatchedTransfer>> listTransferMatches({int offset = 0}) =>
+      _workspaceRead(
+        (repository) => repository.listTransferMatches(offset: offset),
+      );
+  Future<void> unmatchTransfer(String id) =>
+      _mutate(() => _repository.unmatchTransfer(id));
+  Future<TransactionSplitDetail> getTransactionSplits(String id) =>
+      _workspaceRead((repository) => repository.getTransactionSplits(id));
+  Future<void> setTransactionSplits(String id, List<TransactionSplit> splits) =>
+      _mutate(() => _repository.setTransactionSplits(id, splits));
+  Future<void> clearTransactionSplits(String id) =>
+      _mutate(() => _repository.clearTransactionSplits(id));
+  Future<List<ChangeHistoryEntry>> listChangeHistory({int offset = 0}) =>
+      _workspaceRead(
+        (repository) => repository.listChangeHistory(offset: offset),
+      );
+  Future<int> undoChange(String id) async {
+    late int count;
+    await _mutate(() async {
+      count = await _repository.undoChange(id);
+    });
+    return count;
+  }
+
+  Future<LedgerPage> integrityTransactions({
+    String? accountId,
+    String search = '',
+    int offset = 0,
+  }) => _workspaceRead(
+    (repository) => repository.transactions(
+      DateRange(),
+      accountId: accountId,
+      search: search,
+      offset: offset,
+    ),
+  );
+
   Future<void> updateAccountBalance(String id, int balanceMinor) =>
       _mutate(() => _repository.updateAccountBalance(id, balanceMinor));
 
@@ -473,6 +714,58 @@ class AppController extends ChangeNotifier {
       _repository.inspectCsv(bytes, delimiter: delimiter);
   Future<void> discardCsvDocument(String id) =>
       _repository.discardCsvDocument(id);
+  Future<List<CsvMappingProfile>> listCsvProfiles() =>
+      _workspaceRead((repository) => repository.listCsvProfiles());
+  Future<void> saveCsvProfile(CsvMappingProfile profile) =>
+      _mutate(() => _repository.saveCsvProfile(profile));
+  Future<void> deleteCsvProfile(String id) =>
+      _mutate(() => _repository.deleteCsvProfile(id));
+  Future<OfxDocument> inspectOfx(Uint8List bytes) =>
+      _workspaceRead((repository) => repository.inspectOfx(bytes));
+  Future<void> discardOfxDocument(String id) =>
+      _repository.discardOfxDocument(id);
+  Future<OfxImportPreview> previewOfxImport(
+    OfxDocument document, {
+    required String statementId,
+    required String accountId,
+    Map<int, CsvRowClassification> classifications = const {},
+  }) => _workspaceRead(
+    (repository) => repository.previewOfxImport(
+      document,
+      statementId: statementId,
+      accountId: accountId,
+      classifications: classifications,
+    ),
+  );
+  Future<CsvImportResult> commitOfxImport(
+    String previewId, {
+    required Set<int> selectedRows,
+    Set<int> acceptedDuplicateRows = const {},
+  }) async {
+    late CsvImportResult result;
+    await _mutate(() async {
+      result = await _repository.commitOfxImport(
+        previewId,
+        selectedRows: selectedRows,
+        acceptedDuplicateRows: acceptedDuplicateRows,
+      );
+    });
+    return result;
+  }
+
+  Future<void> classifyOfxEntry(
+    String id, {
+    required FlowKind kind,
+    required String category,
+    String note = '',
+  }) => _mutate(
+    () => _repository.classifyOfxEntry(
+      id,
+      kind: kind,
+      category: category,
+      note: note,
+    ),
+  );
   Future<CsvImportPreview> previewCsvImport(
     CsvDocument document, {
     required String accountId,
@@ -574,6 +867,7 @@ class AppController extends ChangeNotifier {
       _mutate(() => _activateRecoveredWorkspace(workspace));
 
   Future<void> _activateRecoveredWorkspace(StoredWorkspace workspace) async {
+    await _settleAutomaticBackups();
     final registered = await listRecoveredWorkspaces(_directory);
     if (!registered.any(
       (copy) =>
@@ -632,6 +926,14 @@ class AppController extends ChangeNotifier {
     entries = const [];
     scheduledItems = const [];
     categoryRules = const [];
+    ++_insightsGeneration;
+    insights = null;
+    insightsLoading = false;
+    insightsError = null;
+    _automaticBackupService = null;
+    balanceHistoryError = null;
+    _automaticBackupWorkspace = null;
+    automaticBackupError = null;
     report = const CashflowReport();
     hasMore = false;
     _bankStates = [];
@@ -642,6 +944,7 @@ class AppController extends ChangeNotifier {
   Future<void> switchDataMode(bool demo) async {
     if (demo == _isDemo && !isRecoveredWorkspace) return;
     await _mutate(() async {
+      await _settleAutomaticBackups();
       final wasRecovered = isRecoveredWorkspace;
       final previousBackend = _backend;
       final previousConfig = _backendConfig;
@@ -844,17 +1147,11 @@ class AppController extends ChangeNotifier {
       await _vault.write(_backendSetting, jsonEncode(settings));
       _requirePersonal();
       if (stagedRepository != null) {
+        await _settleAutomaticBackups();
         final previous = _repository;
         _repository = stagedRepository;
         stagedRepository = null;
-        ++_generation;
-        accountId = null;
-        search = '';
-        accounts = const [];
-        entries = const [];
-        report = const CashflowReport();
-        _bankStates = [];
-        hasMore = false;
+        _clearWorkspaceView();
         await previous.close();
       }
       _backend?.close();
@@ -866,7 +1163,7 @@ class AppController extends ChangeNotifier {
       syncWarnings = environment == 'sandbox'
           ? ['Sandbox connection: simulated bank data, not your real accounts.']
           : [];
-      await refresh();
+      await refresh(captureSnapshot: true);
       await _discoverConnections();
     } catch (_) {
       await stagedRepository?.close();
@@ -1000,7 +1297,7 @@ class AppController extends ChangeNotifier {
         await _repository.getBankSyncState(preview.connectionId),
       );
     } finally {
-      if (!_closed) await refresh();
+      if (!_closed) await refresh(captureSnapshot: true);
     }
   });
 
@@ -1063,7 +1360,7 @@ class AppController extends ChangeNotifier {
           }
         }
         _requirePersonal();
-        await refresh();
+        await refresh(captureSnapshot: true);
         if (failures.isNotEmpty)
           throw BankConnectionException(failures.toSet().join(' '));
       });
@@ -1073,7 +1370,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> refreshFromSource() async {
-    await refresh();
+    await refresh(captureSnapshot: true);
     await syncBanks(force: true);
   }
 
@@ -1094,7 +1391,7 @@ class AppController extends ChangeNotifier {
       _bankPreview = null;
       _recoverableBankIds = [];
     } finally {
-      if (!_closed) await refresh();
+      if (!_closed) await refresh(captureSnapshot: true);
     }
   });
 
@@ -1119,6 +1416,7 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       /* The caller receives the mutation failure; closing still releases SQL. */
     }
+    await _settleAutomaticBackups();
     await _repository.close();
   }
 

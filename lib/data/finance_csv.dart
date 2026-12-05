@@ -55,6 +55,9 @@ extension _CsvOperations on _Database {
           existing['transfer_group'] != 'csv:$id')
         throw StateError('Paired transfers must be changed together.');
       final kind = args['kind'] as FlowKind;
+      _requireUnmatched(id);
+      _guardSplitFinancialEdit(id, existing['amount_minor'] as int, kind);
+      _historyTouch(id);
       db.execute(
         'UPDATE ledger SET kind=?,category=?,note=?,transfer_group=? WHERE id=?',
         [
@@ -66,6 +69,7 @@ extension _CsvOperations on _Database {
         ],
       );
       _recordCategory(id, CategoryOrigin.manual);
+      db.execute('DELETE FROM integrity_flags WHERE ledger_id=?', [id]);
     });
     return null;
   }
@@ -542,7 +546,7 @@ extension _CsvOperations on _Database {
     }
     final rows = db.select(
       '''SELECT l.*, a.name AS account_name, a.institution,
-      CASE WHEN c.ledger_id IS NOT NULL THEN 'csv' WHEN l.is_imported = 1 THEN 'bank' ELSE 'manual' END AS source
+      CASE WHEN c.ledger_id IS NOT NULL THEN 'csv' WHEN EXISTS(SELECT 1 FROM ofx_import_rows o WHERE o.ledger_id=l.id) THEN 'ofx' WHEN l.is_imported = 1 THEN 'bank' ELSE 'manual' END AS source
       FROM ledger_read l JOIN accounts a ON a.id = l.account_id LEFT JOIN csv_import_rows c ON c.ledger_id = l.id
       ${clauses.isEmpty ? '' : 'WHERE ${clauses.join(' AND ')}'} ORDER BY l.occurred_on, l.id LIMIT ${maxCsvRows + 1}''',
       parameters,

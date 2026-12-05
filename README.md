@@ -8,10 +8,17 @@ Optional automatic bank connections use Plaid and a private backend. Live banks 
 
 - Income, spending after refunds, net cash flow, activity and category charts, calendar date ranges, and account filters.
 - Current net worth: positive cash/asset balances minus debts, across all accounts, independent of the cash-flow date filter. Linked balances update after bank sync; optional manual asset/debt values update when you edit them.
+- Insights with recorded net-worth history, equal-length prior-period comparisons, merchant/category drilldowns and current debt balances. Historical points are actual saved observations, not invented balances before you started using Lantern.
+- Recurring-charge/paycheck suggestions with the underlying transactions, observed amount changes and a reviewed plan editor. Suggestions never create transactions or plans automatically.
+- Statement reconciliation using explicit opening/closing balances and inclusive period dates. Saved verifications show when their underlying records change.
+- Reviewed transfer/card-payment matching across existing transactions; source amounts/dates remain intact and corrected matches are flagged for review.
+- Exact category splits, plus change history and guarded undo for supported manual/import operations. Stale or dependent records cannot be silently overwritten.
 - Searchable, paginated transactions; manual accounts and entries, refunds, income reversals, and paired transfers.
 - CSV statement imports with explicit date/amount column mapping, preview, row selection, classification, and duplicate review. Exact-file receipts prevent the same rows being imported again; possible matches from other files require your decision.
 - CSV exports honor the current date, account, and search filters. Text is escaped for spreadsheet safety; CSV is readable and does not replace a full backup.
+- Saved CSV mapping profiles and local OFX/QFX banking/card imports with stable transaction-ID receipts. Unsupported currencies, investment statements and correction records are rejected for review.
 - Password-encrypted portable backups, verified before restoration into a separate workspace. Originals remain available; recovered copies are listed in Settings. Recovery also works from the startup error screen when an original device key is missing.
+- Optional automatic encrypted backups to a local desktop folder, with verified rotation of owned backup files. Checks run when opening the app and after successful changes; no closed-app service or mobile document-provider scheduling is installed.
 - Recurring bills and paychecks with 30/90-day cash forecasts, month-end/leap-year recurrence, pause, and reversible skipped occurrences. Plans never create actual transactions or change net worth.
 - Local merchant category rules with exact/contains matching, account scope, and explicit priority. Manual/file categories are protected. Applying rules to existing history requires a preview and confirmation; rules never change amounts or financial classification.
 - Private-backend pairing, Plaid-hosted authorization, account selection, repair of existing authorizations, and explicit disconnect while retaining imported history.
@@ -23,6 +30,13 @@ Optional automatic bank connections use Plaid and a private backend. Live banks 
 - Responsive desktop and phone layouts. Windows is built and native-tested; Android/iOS device validation is outstanding.
 
 ## Windows use
+
+Open **Overview → Explore insights & history** for comparisons, net-worth history
+and recurring-charge suggestions. **Accounts → Check statements & transfers**
+contains saved statement checks and reviewed matches. A transaction's menu has
+**Split categories**, **Match transfer** or **Review match**. **Transactions →
+Change history** exposes supported undo operations. **Settings → Local data
+tools** contains CSV/OFX imports and manual/automatic encrypted backups.
 
 Extract the entire portable ZIP and run `Lantern.exe`. Keep its adjacent DLLs and `data` folder. Close older previews before opening the update so their databases can be migrated safely. Locked, incompatible, or unreadable databases produce recovery messages instead of being reset. This is a portable app, not an installed Windows service.
 

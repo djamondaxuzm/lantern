@@ -203,6 +203,8 @@ class EntryTile extends StatelessWidget {
     required this.accountName,
     this.onDelete,
     this.onEdit,
+    this.onSplit,
+    this.onMatch,
     this.compact = false,
   });
 
@@ -210,6 +212,8 @@ class EntryTile extends StatelessWidget {
   final String accountName;
   final VoidCallback? onDelete;
   final VoidCallback? onEdit;
+  final VoidCallback? onSplit;
+  final VoidCallback? onMatch;
   final bool compact;
 
   @override
@@ -267,16 +271,24 @@ class EntryTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${isTransfer ? 'Transfer' : entry.category} · $accountName',
+                  '${isTransfer
+                      ? 'Transfer'
+                      : entry.splitCount > 0
+                      ? '${entry.splitCount} categories'
+                      : entry.category} · $accountName',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: muted, fontSize: 12),
                 ),
-                if (entry.isImported || entry.isCsvImported)
+                if (entry.isImported ||
+                    entry.isCsvImported ||
+                    entry.isOfxImported)
                   Padding(
                     padding: const EdgeInsets.only(top: 5),
                     child: Text(
-                      entry.isCsvImported
+                      entry.isOfxImported
+                          ? 'Statement import'
+                          : entry.isCsvImported
                           ? 'CSV import'
                           : entry.needsReview
                           ? 'Bank import · Needs review'
@@ -286,6 +298,15 @@ class EntryTile extends StatelessWidget {
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
+                    ),
+                  ),
+                if (entry.integrityWarning != null || !entry.isSplitCurrent)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Text(
+                      entry.integrityWarning ??
+                          'Split needs review after a transaction change',
+                      style: const TextStyle(color: orange, fontSize: 11),
                     ),
                   ),
                 if (entry.note.isNotEmpty && !compact)
@@ -323,7 +344,10 @@ class EntryTile extends StatelessWidget {
               ),
             ],
           ),
-          if (onDelete != null || onEdit != null) ...[
+          if (onDelete != null ||
+              onEdit != null ||
+              onSplit != null ||
+              onMatch != null) ...[
             const SizedBox(width: 3),
             PopupMenuButton<String>(
               tooltip: 'Transaction actions',
@@ -332,6 +356,10 @@ class EntryTile extends StatelessWidget {
               onSelected: (action) {
                 if (action == 'edit') {
                   onEdit?.call();
+                } else if (action == 'split') {
+                  onSplit?.call();
+                } else if (action == 'match') {
+                  onMatch?.call();
                 } else {
                   onDelete?.call();
                 }
@@ -342,6 +370,7 @@ class EntryTile extends StatelessWidget {
                     value: 'edit',
                     child: Text(
                       entry.isImported ||
+                              entry.isOfxImported ||
                               (entry.isCsvImported &&
                                   entry.kind == FlowKind.transfer)
                           ? 'Review classification'
@@ -353,6 +382,20 @@ class EntryTile extends StatelessWidget {
                     value: 'delete',
                     child: Text(
                       isTransfer ? 'Delete transfer' : 'Delete transaction',
+                    ),
+                  ),
+                if (onSplit != null)
+                  const PopupMenuItem(
+                    value: 'split',
+                    child: Text('Split categories'),
+                  ),
+                if (onMatch != null)
+                  PopupMenuItem(
+                    value: 'match',
+                    child: Text(
+                      entry.matchedTransferId == null
+                          ? 'Match transfer'
+                          : 'Review match',
                     ),
                   ),
               ],

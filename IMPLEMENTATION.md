@@ -11,6 +11,7 @@ flowchart LR
   W --> DB[(Encrypted SQLite)]
   C --> V[OS protected key storage]
   Files[Local CSV / encrypted backups] --> W
+  OFX[Local OFX/QFX files] --> W
   W --> Export[Native local export]
   C -. optional .-> B[Private household backend]
   B --> P[Plaid]
@@ -46,10 +47,33 @@ Category rules change only categories. Provenance protects manual and file-defin
 | 3 | Manual asset/debt types and current-value adjustments |
 | 4 | CSV replay receipts, recurring plans and skipped occurrences |
 | 5 | Category rules and per-transaction category provenance |
+| 6 | Semantic revisions, reconciliations, reviewed matches, category splits, guarded undo, OFX receipts, CSV mappings and observed net-worth history |
 
 Schema migrations are separate from plaintext-to-SQLCipher conversion. They preserve identity, rows, foreign keys and existing constraints; transactional validation refuses unsupported layouts. The schema-v3 account constraint widening preserves the original table definition, custom indexes/triggers/views and references. Later migrations add tables rather than rebuild the ledger.
 
 Sample, Plaid Sandbox and personal data have separate encrypted files and keys. Recovered workspaces use unique IDs, files and keys. On Windows both database and DPAPI storage remain anchored at the legacy application support path despite the Lantern product rename.
+
+## Integrity and insights
+
+`ledger_read` remains one row per active financial transaction. `ledger_allocations`
+substitutes valid category split rows for category reporting only; account balances,
+cash-flow totals, merchants and recurrence detection still use the parent amounts.
+Invalidated split drafts remain available for repair, while reports fall back to
+the parent category and exact amount. No split creates another ledger transaction.
+
+Reconciliation fingerprints an explicitly anchored statement period. Transfer
+matching links two reviewed existing entries with opposite amounts and different
+accounts. Provider corrections can invalidate either interpretation; identical
+refresh metadata does not. Semantic revision triggers support atomic preview and
+undo checks. Undo validates the complete affected batch and its dependencies before
+restoration, retains import replay receipts, and never overwrites bank-owned facts.
+
+Daily net-worth samples contain actual current account balances, with bank retrieval
+ages; missing dates are not filled with fabricated history. Insights use one read
+snapshot, bounded merchant/category groups and paginated details. Recurrence
+detection scans at most 10,000 eligible observations over 1,100 days, requires at
+least three consistent observations, and produces reviewed suggestions only.
+Prior-period comparison uses the preceding equal number of calendar days.
 
 ## Optional bank path
 

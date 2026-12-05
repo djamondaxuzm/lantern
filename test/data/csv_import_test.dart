@@ -10,6 +10,8 @@ import 'package:cashflow/domain/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'legacy_fixture.dart';
+
 void main() {
   late Directory directory;
   late FinanceRepository repository;
@@ -370,6 +372,7 @@ void main() {
     );
     await repository.close();
     var raw = sqlite3.open(path);
+    makeVersion5Fixture(raw);
     raw.execute(
       'DROP TABLE ledger_category_state; DROP TABLE category_rules; DROP TABLE skipped_occurrences; DROP TABLE scheduled_items; DROP TABLE csv_import_rows; PRAGMA user_version=3; CREATE TABLE csv_import_rows(marker TEXT); INSERT INTO csv_import_rows VALUES (\'preserve me\');',
     );
@@ -493,17 +496,16 @@ void main() {
     },
   );
 
-  test(
-    'a late SQL failure rolls back the reused statements and can retry safely',
-    () async {
-      final raw = sqlite3.open(path);
-      try {
+  test('a late SQL failure rolls back the reused statements and can retry safely', () async {
+    final raw = sqlite3.open(path);
+    try {
+      final p = await preview(
+        'Date,Payee,Amount\n2025-01-01,First,-1\n2025-01-02,Second,-2\n',
+      );
+      for (final failure in ['ABORT', 'ROLLBACK']) {
         raw.execute(
           '''CREATE TRIGGER synthetic_receipt_failure BEFORE INSERT ON csv_import_rows
-        WHEN NEW.record_number = 3 BEGIN SELECT RAISE(ABORT,'Synthetic failure'); END''',
-        );
-        final p = await preview(
-          'Date,Payee,Amount\n2025-01-01,First,-1\n2025-01-02,Second,-2\n',
+          WHEN NEW.record_number = 3 BEGIN SELECT RAISE($failure,'Synthetic failure'); END''',
         );
         await expectLater(
           repository.commitCsvImport(p.id, selectedRows: {2, 3}),
@@ -514,31 +516,33 @@ void main() {
           'ledger',
           'ledger_category_state',
           'csv_import_rows',
+          'change_history',
+          'change_items',
         ]) {
           expect(raw.select('SELECT COUNT(*) AS n FROM $table').single['n'], 0);
         }
         raw.execute('DROP TRIGGER synthetic_receipt_failure');
-        final result = await repository.commitCsvImport(
-          p.id,
-          selectedRows: {2, 3},
-        );
-        expect(result.inserted, 2);
-        expect((await repository.getAccounts()).single.balanceMinor, -300);
-        expect(
-          raw
-              .select('SELECT COUNT(*) AS n FROM ledger_category_state')
-              .single['n'],
-          2,
-        );
-        final replay = await repository.commitCsvImport(
-          p.id,
-          selectedRows: {2, 3},
-        );
-        expect(replay.inserted, 0);
-        expect(replay.skippedReplay, 2);
-      } finally {
-        raw.close();
       }
-    },
-  );
+      final result = await repository.commitCsvImport(
+        p.id,
+        selectedRows: {2, 3},
+      );
+      expect(result.inserted, 2);
+      expect((await repository.getAccounts()).single.balanceMinor, -300);
+      expect(
+        raw
+            .select('SELECT COUNT(*) AS n FROM ledger_category_state')
+            .single['n'],
+        2,
+      );
+      final replay = await repository.commitCsvImport(
+        p.id,
+        selectedRows: {2, 3},
+      );
+      expect(replay.inserted, 0);
+      expect(replay.skippedReplay, 2);
+    } finally {
+      raw.close();
+    }
+  });
 }

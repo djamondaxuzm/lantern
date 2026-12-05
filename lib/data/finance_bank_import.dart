@@ -28,7 +28,7 @@ void _validateLegacyDatabase(Database database) {
       .map((row) => row['name'] as String)
       .toSet();
   if (version == 0 && identity == 0 && tables.isEmpty) return;
-  if (identity != 1128680535 || version < 1 || version > 5) {
+  if (identity != 1128680535 || version < 1 || version > 6) {
     throw StateError(
       'This file is not a supported Lantern database. It has not been changed.',
     );
@@ -48,6 +48,7 @@ void _validateLegacyDatabase(Database database) {
     throw StateError(
       'This database is missing category-rule tables. It was not changed.',
     );
+  if (version >= 6) _validateIntegritySchema(database);
   final columns = {
     'accounts': {
       'id',
@@ -445,6 +446,7 @@ extension _BankOperations on _Database {
     var inserted = 0;
     var updated = 0;
     var retired = 0;
+    var removedEntries = 0;
     final seenAt = _utcTime(batch.fetchedAt);
     for (final snapshot in chosen) {
       _providerId(snapshot.id, 'Bank account ID');
@@ -624,7 +626,12 @@ extension _BankOperations on _Database {
             : null;
         if (choice != null) category = choice.category;
         final review = userClassified ? false : classification.$3;
-        final group = flow == FlowKind.transfer ? 'bank:$ledgerId' : null;
+        final existingGroup = existing?['transfer_group'] as String?;
+        final group = flow == FlowKind.transfer
+            ? (existingGroup?.startsWith('match:') == true
+                  ? existingGroup
+                  : 'bank:$ledgerId')
+            : null;
         if (existing == null) {
           _insertEntry(
             id: ledgerId,
@@ -654,6 +661,35 @@ extension _BankOperations on _Database {
           );
           inserted++;
         } else {
+          final oldValues = [
+            existing['occurred_on'],
+            existing['payee'],
+            existing['category'],
+            existing['kind'],
+            existing['amount_minor'],
+            existing['is_pending'],
+            existing['transfer_group'],
+            existing['active'],
+            existing['needs_review'],
+            existing['kind_hint'],
+            existing['category_hint'],
+          ];
+          final newValues = [
+            _date(transaction.occurredOn),
+            payee,
+            category,
+            flow.name,
+            transaction.amountMinor,
+            transaction.isPending ? 1 : 0,
+            group,
+            1,
+            review ? 1 : 0,
+            transaction.kindHint?.name,
+            transaction.categoryHint,
+          ];
+          final changed = oldValues.asMap().entries.any(
+            (e) => e.value != newValues[e.key],
+          );
           db.execute(
             'UPDATE ledger SET occurred_on = ?, payee = ?, category = ?, kind = ?, amount_minor = ?, is_pending = ?, transfer_group = ? WHERE id = ?',
             [
@@ -680,7 +716,7 @@ extension _BankOperations on _Database {
           );
           if (!preserveCategory && category != existing['category'])
             _recordCategory(ledgerId, categoryOrigin);
-          updated++;
+          if (changed) updated++;
         }
         db.execute(
           'INSERT INTO bank_transaction_ids(account_id,provider_id,ledger_id) VALUES (?,?,?) ON CONFLICT(account_id,provider_id) DO NOTHING',
@@ -694,9 +730,10 @@ extension _BankOperations on _Database {
             'A bank transaction was both updated and removed. Nothing was imported.',
           );
         db.execute(
-          'UPDATE bank_transactions SET active = 0 WHERE account_id = ? AND current_provider_id = ?',
+          'UPDATE bank_transactions SET active = 0 WHERE account_id = ? AND current_provider_id = ? AND active=1',
           [accountId, removedId],
         );
+        removedEntries += db.updatedRows;
       }
       if (batch.includesPending && snapshot.transactionsComplete) {
         db.execute(
@@ -712,6 +749,13 @@ extension _BankOperations on _Database {
         retired += db.updatedRows;
       }
     }
+    _invalidateChangedTransferMatches();
+    if (inserted + updated + retired + removedEntries > 0)
+      _auditEvent(
+        'bankSync',
+        'Updated bank transactions',
+        inserted + updated + retired + removedEntries,
+      );
     final warnings = batch.warnings
         .map((message) => _text(message, 'Bank warning', 500, allowEmpty: true))
         .toList();
@@ -767,6 +811,14 @@ extension _BankOperations on _Database {
       if (rows.isEmpty || rows.single['active'] != 1)
         throw StateError('Choose an active bank-imported transaction.');
       final kind = args['kind'] as FlowKind;
+      _requireUnmatched(id);
+      final amount =
+          db.select('SELECT amount_minor FROM ledger WHERE id=?', [
+                id,
+              ]).single['amount_minor']
+              as int;
+      _guardSplitFinancialEdit(id, amount, kind);
+      _historyTouch(id);
       db.execute(
         'UPDATE ledger SET kind = ?, category = ?, note = ?, transfer_group = ? WHERE id = ?',
         [
@@ -782,6 +834,7 @@ extension _BankOperations on _Database {
         [id],
       );
       _recordCategory(id, CategoryOrigin.manual);
+      db.execute('DELETE FROM integrity_flags WHERE ledger_id=?', [id]);
     });
     return null;
   }

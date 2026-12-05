@@ -15,6 +15,10 @@ import 'planning_page.dart';
 import 'import_export_dialogs.dart';
 import 'backup_dialogs.dart';
 import 'rules_page.dart';
+import 'insights_page.dart';
+import 'integrity_page.dart';
+import 'transaction_integrity_dialogs.dart';
+import 'ofx_import_dialog.dart';
 import 'ui_components.dart';
 
 class CashflowHome extends StatefulWidget {
@@ -92,7 +96,7 @@ class _CashflowHomeState extends State<CashflowHome> {
         content: Text(
           transfer
               ? 'Both sides of this ${formatMoney(entry.amountMinor.abs())} transfer will be removed and both account balances updated.'
-              : '${entry.payee} · ${formatMoney(entry.amountMinor)}\n\nThis will remove the transaction and update its account balance. This cannot be undone.',
+              : '${entry.payee} · ${formatMoney(entry.amountMinor)}\n\nThis will remove the transaction and update its account balance. Supported changes can be undone in Check & history while their records remain unchanged.',
         ),
         actions: [
           TextButton(
@@ -227,10 +231,56 @@ class _CashflowHomeState extends State<CashflowHome> {
                                         accountName: c.accountName(
                                           c.entries[index].accountId,
                                         ),
+                                        onSplit:
+                                            c.saving ||
+                                                c.syncing ||
+                                                c.entries[index].kind ==
+                                                    FlowKind.transfer ||
+                                                c.entries[index].isPending
+                                            ? null
+                                            : () => showTransactionSplitsDialog(
+                                                context,
+                                                c,
+                                                c.entries[index],
+                                              ),
+                                        onMatch: c.saving || c.syncing
+                                            ? null
+                                            : c
+                                                      .entries[index]
+                                                      .matchedTransferId !=
+                                                  null
+                                            ? () => showIntegrityPage(
+                                                context,
+                                                c,
+                                                initialTab: 1,
+                                              )
+                                            : c.entries[index].isPending ||
+                                                  (c
+                                                              .entries[index]
+                                                              .transferGroupId !=
+                                                          null &&
+                                                      !c
+                                                          .entries[index]
+                                                          .isImported &&
+                                                      !c
+                                                          .entries[index]
+                                                          .isCsvImported &&
+                                                      !c
+                                                          .entries[index]
+                                                          .isOfxImported)
+                                            ? null
+                                            : () => showTransferMatchDialog(
+                                                context,
+                                                c,
+                                                c.entries[index],
+                                              ),
                                         onEdit:
                                             c.entries[index].kind ==
                                                     FlowKind.transfer &&
                                                 !c.entries[index].isImported &&
+                                                !c
+                                                    .entries[index]
+                                                    .isOfxImported &&
                                                 !c.entries[index].isCsvImported
                                             ? null
                                             : () => showEntryDialog(
@@ -240,6 +290,10 @@ class _CashflowHomeState extends State<CashflowHome> {
                                               ),
                                         onDelete:
                                             c.saving ||
+                                                c
+                                                        .entries[index]
+                                                        .matchedTransferId !=
+                                                    null ||
                                                 c.entries[index].isImported
                                             ? null
                                             : () => _delete(c.entries[index]),
@@ -443,7 +497,7 @@ class _CashflowHomeState extends State<CashflowHome> {
                 const Padding(
                   padding: EdgeInsets.only(left: 5),
                   child: Text(
-                    'EARLY PREVIEW  /  0.2',
+                    'EARLY PREVIEW  /  0.3',
                     style: TextStyle(
                       color: Color(0xFF839C9E),
                       fontSize: 10,
@@ -936,6 +990,18 @@ class _CashflowHomeState extends State<CashflowHome> {
     }
     return [
       _netWorth(),
+      const SizedBox(height: 14),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          key: const ValueKey('open-insights'),
+          onPressed: () => Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => InsightsPage(controller: c)),
+          ),
+          icon: const Icon(Icons.insights_outlined),
+          label: const Text('Explore insights & history'),
+        ),
+      ),
       const SizedBox(height: 22),
       _filters(),
       const SizedBox(height: 20),
@@ -1153,6 +1219,20 @@ class _CashflowHomeState extends State<CashflowHome> {
       runSpacing: 8,
       children: [
         OutlinedButton.icon(
+          onPressed: c.saving || c.syncing
+              ? null
+              : () => showIntegrityPage(context, c, initialTab: 2),
+          icon: const Icon(Icons.history),
+          label: const Text('Change history'),
+        ),
+        OutlinedButton.icon(
+          onPressed: c.saving || c.syncing || c.loading
+              ? null
+              : () => showOfxImportDialog(context, c),
+          icon: const Icon(Icons.description_outlined),
+          label: const Text('Import OFX / QFX'),
+        ),
+        OutlinedButton.icon(
           onPressed: c.saving || c.syncing || c.loading
               ? null
               : () => showCsvImportDialog(context, c),
@@ -1269,6 +1349,18 @@ class _CashflowHomeState extends State<CashflowHome> {
 
   List<Widget> _accounts() => [
     _netWorth(),
+    const SizedBox(height: 14),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton.icon(
+        key: const ValueKey('open-integrity'),
+        onPressed: c.saving || c.syncing
+            ? null
+            : () => showIntegrityPage(context, c),
+        icon: const Icon(Icons.fact_check_outlined),
+        label: const Text('Check statements & transfers'),
+      ),
+    ),
     const SizedBox(height: 24),
     _bankPanel(),
     const SizedBox(height: 24),
@@ -1417,6 +1509,20 @@ class _CashflowHomeState extends State<CashflowHome> {
                         alignment: Alignment.centerLeft,
                       ),
                     ),
+                  TextButton.icon(
+                    onPressed: c.saving || c.syncing
+                        ? null
+                        : () => showReconciliationDialog(
+                            context,
+                            c,
+                            accountId: account.id,
+                          ),
+                    icon: const Icon(Icons.fact_check_outlined, size: 15),
+                    label: const Text(
+                      'Check statement',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
                 ],
               );
               if (constraints.maxWidth < 550) {
@@ -1548,7 +1654,7 @@ class _CashflowHomeState extends State<CashflowHome> {
     _bankPanel(),
     const SizedBox(height: 20),
     const Text(
-      'Lantern · Early preview 0.2\nUSD accounts only in this version.',
+      'Lantern · Early preview 0.3\nUSD accounts only in this version.',
       style: TextStyle(color: muted, fontSize: 12, height: 1.8),
     ),
   ];

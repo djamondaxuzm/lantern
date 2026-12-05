@@ -10,6 +10,8 @@ import 'package:cashflow/domain/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'legacy_fixture.dart';
+
 void main() {
   late Directory directory;
   late String path, account;
@@ -246,7 +248,8 @@ void main() {
     );
     expect((await repository.report(all)).expenseMinor, 160);
     await import([tx('posted', 25, payee: 'Store refund corrected')]);
-    posted = (await repository.transactions(all)).entries.singleWhere((entry) => entry.id == initialPending.id);
+    posted = (await repository.transactions(all)).entries
+        .singleWhere((entry) => entry.id == initialPending.id);
     expect(posted.category, 'Groceries');
     expect(posted.kind, FlowKind.income);
     expect(posted.needsReview, isTrue);
@@ -416,6 +419,7 @@ void main() {
     await import([tx('bank', -500)]);
     await repository.close();
     final raw = sqlite3.open(path);
+    makeVersion5Fixture(raw);
     raw.execute(
       'DROP TABLE ledger_category_state; DROP TABLE category_rules; PRAGMA user_version=4',
     );

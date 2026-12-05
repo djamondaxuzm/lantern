@@ -98,8 +98,10 @@ pages, PBKDF2-HMAC-SHA512 with 256,000 iterations, and per-page HMAC-SHA512.
 It uses the native SQLCipher exporter and cipher, not application-written
 cryptography. Passphrases require at least 12 characters and at most 1024 UTF-8
 bytes. A fixed format prefix prevents raw-key-shaped passwords from bypassing
-the password derivation function. Passphrases are not saved to preferences or
-the vault; **a forgotten backup passphrase cannot be recovered**.
+the password derivation function. Manual-export passphrases are not saved.
+Opting into automatic backups stores that workspace's separate backup passphrase
+in the OS-protected vault only, never in preferences, the ledger or the backup.
+Keep the passphrase separately for recovery on another device.
 
 Exports include ledger entries, account values, import receipts, schedules,
 indexes, views, and triggers in one transactionally consistent snapshot. The
@@ -126,8 +128,28 @@ A backup is a point-in-time copy, not automatic cloud synchronization. Keep a
 copy outside the source device and keep its passphrase separately. Encryption
 does not prevent loss of the only copy, disclosure of an unlocked app, or
 recovery of passphrases by malware on the device. Dart strings cannot be reliably
-zeroed; the app avoids persisting/logging the passphrase and runs expensive
+zeroed; the app never logs the passphrase and runs expensive
 snapshot work in the database/background isolate.
+
+Automatic backups are explicitly enabled per physical workspace. Their folder,
+cadence, retained-file list and passphrase use a workspace-bound OS-vault record.
+Only a newly exported and independently verified snapshot advances successful
+backup status. Rotation touches only registered files whose names and hashes
+match; old files are checked again after no-replacement quarantine and before
+deletion. Failures preserve older files and surface a warning without failing a
+successful financial save. Changing folder or passphrase starts a new collection
+and retains the old collection. Disabling backups leaves existing backup files.
+Restored workspaces do not inherit the source's backup policy or credentials.
+The app checks on open and after successful changes while running; it installs
+no background service. Desktop local folders are supported, not persistent
+Android/iOS document-provider URI permissions.
+
+OFX/QFX imports use a bounded local banking/card parser rather than an XML engine
+with entity or network resolution. DTDs, external entities, unsupported encodings,
+non-USD data, foreign-currency/correction records and malformed monetary values
+are rejected. Imported facts remain immutable; reviewed classifications and
+categories are separate. Stable bank/account/FITID receipts survive deletions
+and import undo. Review previews and selected-row commits remain atomic.
 
 A missing individual database key can be recovered through a portable backup
 and a newly generated key. If the entire operating-system vault is unavailable

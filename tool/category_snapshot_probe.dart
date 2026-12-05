@@ -271,7 +271,7 @@ Future<void> writer(String path, String token) async {
     require(
       db.select('PRAGMA application_id').single['application_id'] ==
               1128680535 &&
-          db.select('PRAGMA user_version').single['user_version'] == 5,
+          db.select('PRAGMA user_version').single['user_version'] == 6,
       'Unexpected probe schema.',
     );
     db.execute('PRAGMA foreign_keys=ON');

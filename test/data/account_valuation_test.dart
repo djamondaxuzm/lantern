@@ -225,7 +225,7 @@ void main() {
     expect((await repo.getBankSyncState('item')).cursor, 'keep-cursor');
     final db = sqlite3.open(path);
     try {
-      expect(db.select('PRAGMA user_version').single['user_version'], 5);
+      expect(db.select('PRAGMA user_version').single['user_version'], 6);
       expect(db.select('PRAGMA foreign_key_check'), isEmpty);
       expect(db.select('SELECT * FROM custom_account_view'), hasLength(2));
       expect(

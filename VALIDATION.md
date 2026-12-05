@@ -4,9 +4,64 @@ Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements be
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
 
-## Completed checks
+## 0.3.0 completed checks — December 5
 
-The final combined Dart/Flutter MCP run passed **133 tests, 0 failed,
+The combined official Dart/Flutter MCP run passed **182 tests, 0 failed,
+0 skipped**, with a clean analyzer for `lib` and `test`. The run completed at
+10:08 AM Pacific (18:08 UTC). All fixtures were synthetic and isolated from
+personal databases. The separate Node 24 backend suite passed **27 tests,
+0 failed, 0 skipped**, using fake HTTP providers only.
+
+New coverage includes:
+
+- Atomic schema v6 migration, preserved existing records/custom objects, and
+  refusal of altered reserved schema views and revision triggers.
+- Statement opening/closing arithmetic, inclusive dates, stale-preview rejection,
+  saved verification invalidation and unchanged-bank-refresh stability.
+- Reviewed two-sided transfer matching, unchanged account balances, provider
+  corrections, and explicit unmatching.
+- Exact category splits, category drilldowns versus parent totals, invalidated
+  split repair after source corrections, persistent history and atomic guarded
+  undo. Import replay receipts survive undo and restoration.
+- Recorded net-worth snapshots, exact previous-period comparisons, bounded
+  recurring suggestions, month-end anchors, and explicit reviewed planning.
+- OFX/QFX limits, strict amounts/dates and stable-ID conflict/replay handling;
+  CSV profile persistence, reordered headers and optional-profile corruption.
+- Opt-in encrypted automatic backups, verified rotation, altered-file protection,
+  workspace isolation, close-during-write behavior and restore compatibility.
+- Responsive statement, split, transfer, insights and import/backup workflows.
+  Search changes cannot cancel a successful write's snapshot/backup maintenance;
+  closing Insights stops unnecessary hidden reloads.
+
+The first combined pass exposed two new test-harness mistakes: a hard-coded CSV
+header row was selected, and a statement assertion ran before its asynchronous
+preview finished. The tests now use the preview's actual record number and wait
+for the dialog's existing busy state. Production validation and exact arithmetic
+assertions were retained. The complete rerun above passed.
+
+The isolated Windows release probe then passed **1 packaging test, 0 failed,
+0 skipped**, through MCP with a clean analyzer. It verified the real DPAPI vault
+round trip, preserved legacy vault path, shared file lock, SQLCipher **4.20.0
+community** and OpenSSL **4.1.0**. The new check also opened the actual
+`FinanceRepository`, wrote synthetic activity, closed/reopened its encrypted
+schema v6 database and confirmed the exact **8,766-cent ($87.66)** balance.
+All synthetic fixtures were removed and the launched probe process stopped.
+
+The bundled Microsoft C++ runtime loaded from the probe artifact; the native
+assets map selected `sqlcipher.dll` and no vanilla `sqlite3.dll` loaded. Probe
+compilation took **31.3 s**; build plus isolated copy took **34.04 s**. These are
+warm development-machine measurements, not clean-PC install times. The normal
+application is explicitly rebuilt from `lib/main.dart` after this probe before
+consumer packaging; the two compiled Dart artifacts are checked to differ.
+
+Current evidence: `dart-mcp-checks.json`, `final-v03-console.log`, the event file
+named by that report, `backend-v03.tap`, `dart-mcp-packaging.json`,
+`portable-runtime-probe.json`, `release-probe-build.json` and
+`release-runtime-provenance.json` under `outputs/validation/`.
+
+## 0.2.0 baseline checks
+
+The earlier 0.2.0 combined Dart/Flutter MCP run passed **133 tests, 0 failed,
 0 skipped**, with a clean analyzer. It covers integer-cent accounting, dates,
 transfers, reconciliation/import cursors, backend parsing, controller races,
 database/environment isolation, encrypted migration through schema v5, net worth,
@@ -65,7 +120,7 @@ The native probes use their own entry point and temporary data. They do not
 open the normal application's databases. A normal production build must follow
 any probe build before packaging; never distribute a marked probe folder.
 
-## Encrypted database performance
+## Schema v5 performance baseline (0.2.0)
 
 50,000 synthetic transactions and 50,000 category-provenance rows on schema v5;
 **20 warmed calls per operation**, including worker-isolate round trips.
@@ -126,7 +181,7 @@ The added indexes increased the measured 5,000-record correction time from
 similar. All reference totals and duplicate checks passed. Initial large imports
 remain noticeably slower than small cursor deltas. These exclude network/provider
 time, UI rendering and mobile performance; single cold samples are not precise
-speedup estimates. The current v5 read benchmark above covers current balances;
+speedup estimates. The earlier v5 read benchmark above covers those balances;
 the bank-import benchmark has not been rerun with category-rule provenance.
 
 ## Reproduce and interpret
@@ -150,13 +205,42 @@ Raw evidence is ignored by Git under `outputs/validation/`: `dart-mcp-checks.jso
 `financial-oracle-mcp-checks.json`, `benchmark-bank-import-indexed.json` and
 `backend-final.tap`.
 
+## Schema v6 integrity overhead and page-cache comparison
+
+The same encrypted 50,000-row CSV fixture took **29.683 s** to import after
+adding revision tracking and undo history, versus **13.388 s** on schema v5.
+A cache-only change (`PRAGMA main.cache_size = -16384`) reduced the v6 import to
+**17.159 s**, **42.2% below the v6 default-cache run**. This still adds about
+**3.77 s (28.2%)** compared with v5; it is not an overall v5-to-v6 speedup.
+Each import is one synthetic sample, not a statistical median or UI latency.
+Both v6 runs independently reconciled income, expenses and account balances;
+reimporting the same file added zero rows. With the larger cache, preview took
+1.530 s, export 0.499 s, and replay commit 0.316 s.
+
+The main database page-cache target is now **16 MiB per open repository
+connection**, allocated as needed rather than reserved up front. This is about
+14 MiB above SQLite's usual default target, not a limit on total app RAM; CSV
+previews, temporary tables, native bookkeeping and UI memory are separate.
+SQLite documents these [page-cache semantics](https://www.sqlite.org/pragma.html#pragma_cache_size).
+SQLCipher memory wiping, encryption, atomic writes, revision triggers, replay
+receipts and undo guards remain enabled.
+
+Before that cache change, schema v6's 50,000-row query benchmark (20 warm samples)
+measured medians of **9.01 ms** for a 30-day report, **3.52 ms** for the first
+transaction page, **3.65 ms** for a search page, and **12.63 ms** for balances.
+These are repository round trips, not UI frame timings. No query code changed
+in the cache experiment. Evidence: `benchmark-encrypted-50000-v6.json`,
+`benchmark-csv-50000-v6.json`, and `benchmark-csv-50000-v6-cache16.json` under
+`outputs/validation/`.
+
 ## Limits
 
 Android/iOS devices, a clean second Windows computer, release signing, store
 distribution and real bank authorization are not covered by these results.
 Database encryption, protected credentials and the portable encrypted backup
 and its UI are implemented and tested. The renamed native release probe passed
-after the complete app suite; cross-device automatic sync is not implemented.
+for 0.2.0; current 0.3.0 native evidence is listed with its completed checks above.
+Cross-device automatic sync is not implemented.
 The separate migration recovery snapshot requires the original device key—see
 `SECURITY.md`.
 Automated checks reduce risk; they cannot establish that every possible workflow

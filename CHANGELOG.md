@@ -1,5 +1,34 @@
 # Lantern changes
 
+## 0.3.0 preview — December 5, 2026
+
+### Added
+
+- Statement reconciliation with explicit period/opening/closing balances, exact difference checks and saved verification that detects changed underlying records.
+- Reviewed transfer and credit-card-payment matching between existing entries. Matches never invent the other side or replace bank amounts/dates.
+- Exact category splits with unchanged parent balances and cash-flow totals. Source corrections preserve invalid drafts and flag them for repair.
+- Persistent change history and guarded undo for supported manual edits/deletions, splits and statement imports. Complete batches are checked before mutation; replay receipts remain after undo.
+- Insights with actual recorded net-worth history, prior-period comparisons, category/merchant drilldowns and current debt balances.
+- Conservative recurring-charge/paycheck suggestions with evidence, amount changes and a reviewed plan editor that preserves month-end anchors.
+- Local OFX/QFX bank/card imports, immutable source facts, stable transaction-ID receipts, conflict review and saved CSV mapping profiles.
+- Opt-in automatic encrypted desktop backups with workspace-specific policies, verification and safe rotation. No background service or new cloud dependency.
+
+### Correctness and compatibility
+
+- Atomic schema v6 migration retains existing financial records and adds the new metadata. Incompatible or damaged schemas are refused rather than reset.
+- Identical bank refreshes no longer invalidate semantic verification; real provider corrections invalidate dependent matches/splits and remain visible for review.
+- Closing the controller waits for financial maintenance and automatic backup work. Workspace switches settle the previous workspace's backup operations.
+- An import's duplicate acknowledgments are restricted to the rows still selected, avoiding rejection after deselecting an acknowledged duplicate.
+- Historical balances are actual observations only. Comparisons use equal calendar-day windows; recurring candidates and forecasts never create actual transactions.
+
+Validation results and current performance measurements are recorded in VALIDATION.md.
+
+### Performance
+
+- Insights stop reloading when their page closes; transaction searches do not write balance snapshots or run backups.
+- Database page-cache tuning reduced the new schema's synthetic 50,000-row CSV import from 29.68 to 17.16 seconds. Revision tracking and undo still make this slower than the previous schema's 13.39 seconds; all financial checks and encryption remain enabled.
+- Category/merchant drilldowns and history lists are paginated. Recurring detection and OFX parsing have explicit input bounds; OFX duplicate checks use indexed transaction IDs.
+
 ## 0.2.0 preview — December 5, 2026
 
 ### Added

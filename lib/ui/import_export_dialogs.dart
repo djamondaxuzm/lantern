@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import '../domain/csv_models.dart';
+import '../domain/csv_profile.dart';
 import '../domain/models.dart';
 import '../local_files.dart';
 import 'ui_components.dart';
@@ -75,6 +76,8 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
   final _selected = <int>{};
   final _acceptedDuplicates = <int>{};
   final _classifications = <int, CsvRowClassification>{};
+  List<CsvMappingProfile> _profiles = [];
+  String? _profileId;
   static const _pageSize = 25;
 
   @override
@@ -141,6 +144,7 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
       return;
     }
     _document = document;
+    _profileId = null;
     int find(List<String> candidates) => document.headers.indexWhere(
       (header) => candidates.contains(header.trim().toLowerCase()),
     );
@@ -155,6 +159,14 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
     _status = find(['status']);
     _separateAmounts = _amount < 0 && (_debit >= 0 || _credit >= 0);
     if (find(['lantern csv version']) >= 0) _dateFormat = CsvDateFormat.iso;
+    try {
+      _profiles = await c.listCsvProfiles();
+    } catch (_) {
+      // A damaged optional profile must not preserve old column indices or
+      // prevent a fresh, explicitly reviewed manual mapping.
+      _profiles = [];
+      _error = 'Saved mappings could not be read. Map this file manually. Existing profiles were preserved.';
+    }
   }
 
   CsvColumnMapping get _mapping => CsvColumnMapping(
@@ -170,6 +182,113 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
     kindColumn: _kind < 0 ? null : _kind,
     statusColumn: _status < 0 ? null : _status,
   );
+
+  Future<void> _loadProfile(String id) => _work(() async {
+    final profile = _profiles.singleWhere((p) => p.id == id);
+    if (_delimiter != profile.delimiter) {
+      _delimiter = profile.delimiter;
+      await _inspect();
+    }
+    final mapping = profile.resolve(_document!.headers);
+    if (!mounted) return;
+    setState(() {
+      _profileId = id;
+      _date = mapping.dateColumn;
+      _payee = mapping.payeeColumn;
+      _dateFormat = mapping.dateFormat;
+      _amount = mapping.amountColumn ?? -1;
+      _debit = mapping.debitColumn ?? -1;
+      _credit = mapping.creditColumn ?? -1;
+      _category = mapping.categoryColumn ?? -1;
+      _note = mapping.noteColumn ?? -1;
+      _kind = mapping.kindColumn ?? -1;
+      _status = mapping.statusColumn ?? -1;
+      _invert = mapping.invertSignedAmounts;
+      _separateAmounts = mapping.amountColumn == null;
+      _preview = null;
+      _classifications.clear();
+      _selected.clear();
+      _acceptedDuplicates.clear();
+    });
+  });
+  Future<void> _saveProfile() => _work(() async {
+    final input = TextEditingController();
+    String? name;
+    try {
+      name = await showDialog<String>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Save column mapping'),
+          content: TextField(
+            controller: input,
+            maxLength: 60,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Profile name (for example, bank checking)',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, input.text),
+              child: const Text('Save mapping'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      input.dispose();
+    }
+    if (name == null || !mounted) return;
+    await c.saveCsvProfile(
+      CsvMappingProfile.capture(
+        name: name,
+        delimiter: _delimiter,
+        headers: _document!.headers,
+        mapping: _mapping,
+      ),
+    );
+    final profiles = await c.listCsvProfiles();
+    if (mounted)
+      setState(() {
+        _profiles = profiles;
+        _profileId = profiles.singleWhere((p) => p.name == name!.trim()).id;
+      });
+  });
+  Future<void> _deleteProfile() => _work(() async {
+    final id = _profileId;
+    if (id == null) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Delete saved mapping?'),
+        content: const Text(
+          'This removes only the column choices. Imported transactions are kept.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete mapping'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    await c.deleteCsvProfile(id);
+    final profiles = await c.listCsvProfiles();
+    if (mounted)
+      setState(() {
+        _profiles = profiles;
+        _profileId = null;
+      });
+  });
 
   Future<void> _makePreview({bool retain = false, int? newlyClassified}) async {
     if (_document == null || _account == null)
@@ -247,7 +366,7 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
     final result = await c.commitCsvImport(
       _preview!.id,
       selectedRows: Set.of(_selected),
-      acceptedDuplicateRows: Set.of(_acceptedDuplicates),
+      acceptedDuplicateRows: _acceptedDuplicates.intersection(_selected),
     );
     if (mounted) Navigator.pop(context, result);
   });
@@ -288,6 +407,40 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
       style: const TextStyle(fontWeight: FontWeight.w600),
     ),
     const SizedBox(height: 14),
+    if (_profiles.isNotEmpty)
+      DropdownButtonFormField<String>(
+        key: ValueKey('profile-$_profileId-${_document!.id}'),
+        initialValue: _profiles.any((p) => p.id == _profileId)
+            ? _profileId
+            : null,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Saved column mapping (this workspace)',
+        ),
+        items: _profiles
+            .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
+            .toList(),
+        onChanged: _busy ? null : (value) => _loadProfile(value!),
+      ),
+    Wrap(
+      spacing: 8,
+      children: [
+        TextButton(
+          onPressed: _busy ? null : _saveProfile,
+          child: const Text('Save current mapping'),
+        ),
+        if (_profileId != null)
+          TextButton(
+            onPressed: _busy ? null : _deleteProfile,
+            child: const Text('Delete saved mapping'),
+          ),
+      ],
+    ),
+    const Text(
+      'Saved mappings match column names, even if their order changes. Every file still needs a preview before import.',
+      style: TextStyle(color: muted, fontSize: 12),
+    ),
+    const SizedBox(height: 12),
     DropdownButtonFormField<String>(
       initialValue: _account,
       isExpanded: true,

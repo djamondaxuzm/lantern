@@ -52,7 +52,7 @@ extension _CategoryRules on _Database {
     _atomic(() {
       final current =
           db.select('PRAGMA user_version').single['user_version'] as int;
-      if (current == 5) return;
+      if (current >= 5) return; // Another opener may already have reached v6.
       if (current != 4) throw StateError('The database version changed.');
       db.execute('''
         CREATE TABLE category_rules (
@@ -252,6 +252,13 @@ extension _CategoryRules on _Database {
 
   Null _allowCategoryRules(String id) {
     _atomic(() {
+      _requireUnmatched(id);
+      if (db.select('SELECT 1 FROM transaction_split_sets WHERE ledger_id=?', [
+        id,
+      ]).isNotEmpty)
+        throw StateError(
+          'Edit this transaction’s split categories instead of applying a parent category rule.',
+        );
       if (db.select('SELECT 1 FROM ledger_read WHERE id=?', [id]).isEmpty)
         throw StateError('This transaction no longer exists.');
       _recordCategory(id, CategoryOrigin.unlocked);
@@ -371,6 +378,7 @@ extension _CategoryRules on _Database {
           'Transactions changed since preview. Preview again before applying.',
         );
       final rule = rules.singleWhere((rule) => rule.id == change.ruleId);
+      _historyTouch(change.entryId);
       db.execute('UPDATE ledger SET category=? WHERE id=?', [
         change.newCategory,
         change.entryId,

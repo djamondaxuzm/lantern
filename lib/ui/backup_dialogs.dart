@@ -12,6 +12,8 @@ import '../workspace_recovery.dart';
 import 'import_export_dialogs.dart';
 import 'ui_components.dart';
 import 'export_receipt.dart';
+import 'ofx_import_dialog.dart';
+import 'automatic_backup_dialog.dart';
 
 Future<String?> _newPassphrase(BuildContext context) => showDialog<String>(
   context: context,
@@ -461,6 +463,33 @@ class _DataToolsPanelState extends State<DataToolsPanel> {
                 onPressed: disabled
                     ? null
                     : () => _run(
+                        () => showOfxImportDialog(
+                          context,
+                          c,
+                          files: widget.files,
+                        ),
+                      ),
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('Import OFX / QFX'),
+              ),
+              OutlinedButton.icon(
+                onPressed: disabled
+                    ? null
+                    : () => _run(() async {
+                        await showAutomaticBackupDialog(
+                          context,
+                          c.automaticBackups,
+                          files: widget.files,
+                        );
+                        await c.checkAutomaticBackup();
+                      }),
+                icon: const Icon(Icons.schedule),
+                label: const Text('Automatic backups'),
+              ),
+              OutlinedButton.icon(
+                onPressed: disabled
+                    ? null
+                    : () => _run(
                         () => exportTransactionsCsv(
                           context,
                           c,
@@ -509,6 +538,14 @@ class _DataToolsPanelState extends State<DataToolsPanel> {
             const Padding(
               padding: EdgeInsets.only(top: 16),
               child: LinearProgressIndicator(),
+            ),
+          if (c.automaticBackupError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                c.automaticBackupError!,
+                style: const TextStyle(color: orange),
+              ),
             ),
           const SizedBox(height: 12),
           const Text(

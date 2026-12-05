@@ -54,7 +54,7 @@ void main() {
       expect(hasPlaintextSqliteHeader(path), isFalse);
       expect(hasPlaintextSqliteHeader('$path.encrypted-recovery'), isFalse);
       final check = openEncryptedDatabase(path, key, validateLegacy: (_) {});
-      expect(check.userVersion, 5);
+      expect(check.userVersion, 6);
       expect(check.select('PRAGMA foreign_key_check'), isEmpty);
       for (final index in [
         'ledger_date',

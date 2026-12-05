@@ -13,6 +13,7 @@ Future<void> showEntryDialog(
   builder: (_) =>
       entry != null &&
           (entry.isImported ||
+              entry.isOfxImported ||
               (entry.isCsvImported && entry.kind == FlowKind.transfer))
       ? _ImportedEntryDialog(controller: controller, entry: entry)
       : _EntryDialog(controller: controller, entry: entry),
@@ -538,7 +539,9 @@ class _ImportedEntryDialogState extends State<_ImportedEntryDialog> {
       _errorText = null;
     });
     try {
-      final classify = widget.entry.isCsvImported
+      final classify = widget.entry.isOfxImported
+          ? widget.controller.classifyOfxEntry
+          : widget.entry.isCsvImported
           ? widget.controller.classifyCsvEntry
           : widget.controller.classifyImportedEntry;
       await classify(
@@ -557,7 +560,9 @@ class _ImportedEntryDialogState extends State<_ImportedEntryDialog> {
 
   @override
   Widget build(BuildContext context) => _Dialog(
-    title: widget.entry.isCsvImported
+    title: widget.entry.isOfxImported
+        ? 'Review statement transaction'
+        : widget.entry.isCsvImported
         ? 'Review CSV transaction'
         : 'Review bank transaction',
     busy: _busy,
@@ -579,7 +584,11 @@ class _ImportedEntryDialogState extends State<_ImportedEntryDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  widget.entry.isCsvImported ? 'CSV RECORD' : 'BANK RECORD',
+                  widget.entry.isOfxImported
+                      ? 'STATEMENT RECORD'
+                      : widget.entry.isCsvImported
+                      ? 'CSV RECORD'
+                      : 'BANK RECORD',
                   style: const TextStyle(
                     color: muted,
                     fontSize: 10,
@@ -613,7 +622,7 @@ class _ImportedEntryDialogState extends State<_ImportedEntryDialog> {
           ),
           const SizedBox(height: 14),
           Text(
-            widget.entry.isCsvImported
+            widget.entry.isCsvImported || widget.entry.isOfxImported
                 ? 'The imported file supplies the amount, date, description, and posting status. Review its cash-flow classification here; the source facts stay unchanged.'
                 : 'The bank controls the amount, date, description, and posting status. Your category and notes stay with the record when it refreshes.',
             style: const TextStyle(color: muted, fontSize: 12, height: 1.6),

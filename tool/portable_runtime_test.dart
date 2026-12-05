@@ -59,6 +59,9 @@ void main() {
       expect(security['legacyVaultPathPreserved'], isTrue);
       expect(security['isolatedVaultFile'], isTrue);
       expect(security['vaultFileLockUsed'], isTrue);
+      expect(security['repositorySchemaVersion'], 6);
+      expect(security['repositoryExactBalanceMinor'], 8766);
+      expect(security['repositoryReopened'], isTrue);
     },
     skip: available ? false : 'Requires an isolated Windows probe artifact, never the personal-data app.',
     timeout: const Timeout(Duration(seconds: 40)),

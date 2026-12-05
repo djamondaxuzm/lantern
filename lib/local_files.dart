@@ -22,6 +22,14 @@ class LocalFileData {
 class LocalFiles {
   const LocalFiles();
 
+  Future<String?> chooseDirectory({required String title}) async {
+    final uri = await FilePicker.pickDirectory(dialogTitle: title);
+    if (uri == null) return null;
+    if (uri.scheme != 'file')
+      throw const FormatException('Choose a local filesystem folder.');
+    return Directory.fromUri(uri).path;
+  }
+
   Future<LocalFileData?> open({
     required String title,
     required List<String> extensions,
@@ -169,14 +177,17 @@ Future<Uri> writeNewExportFile({
     } finally {
       await output.close();
     }
-    await _publishNewFile(staged.path, target.path);
+    await publishNewFileWithoutReplacement(staged.path, target.path);
     return target.uri;
   } finally {
     if (ownsStage && await staged.exists()) await staged.delete();
   }
 }
 
-Future<void> _publishNewFile(String source, String destination) async {
+Future<void> publishNewFileWithoutReplacement(
+  String source,
+  String destination,
+) async {
   if (Platform.isWindows) {
     // Only these two strings are captured by the worker, never the file bytes.
     await Isolate.run(() => _publishWindows(source, destination));

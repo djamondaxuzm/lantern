@@ -5,6 +5,8 @@ import 'dart:developer';
 import 'dart:io';
 
 import 'package:cashflow/app_storage.dart';
+import 'package:cashflow/data/finance_repository.dart';
+import 'package:cashflow/domain/models.dart';
 import 'package:cashflow/security/database_keys.dart';
 import 'package:cashflow/security/encrypted_database.dart';
 import 'package:cashflow/security/secure_vault.dart';
@@ -37,6 +39,9 @@ Future<void> main(List<String> arguments) async {
   final originalPaths = PathProviderPlatform.instance;
   String? syntheticVaultPath;
   var ownsEntry = false;
+  var ownsLedgerEntry = false;
+  final ledgerId = '${id}_ledger';
+  final ledgerVaultEntry = 'cashflow.database.v1.$ledgerId';
   try {
     directory = await Directory.systemTemp.createTemp(
       'cashflow_native_security_',
@@ -116,6 +121,73 @@ Future<void> main(List<String> arguments) async {
     }
     result['vaultRoundTrip'] = true;
     result['encryptedDatabaseReopened'] = true;
+    final ledgerPath =
+        '${directory.path}${Platform.pathSeparator}synthetic-ledger.sqlite';
+    if (await vault.read(ledgerVaultEntry) != null)
+      throw StateError('Synthetic ledger key collision.');
+    ownsLedgerEntry = true;
+    final ledgerKey = await DatabaseKeyManager(vault)
+        .keyForDatabase(ledgerPath, databaseId: ledgerId);
+    FinanceRepository? repository;
+    try {
+      repository = await FinanceRepository.open(
+        ledgerPath,
+        encryptionKey: ledgerKey,
+      );
+      await repository.addAccount(
+        name: 'Synthetic release checking',
+        institution: 'Synthetic fixture',
+        kind: AccountKind.checking,
+        openingBalanceMinor: 10000,
+      );
+      final account = (await repository.getAccounts()).single;
+      await repository.addEntry(
+        accountId: account.id,
+        occurredOn: DateTime.now(),
+        payee: 'Synthetic release expense',
+        category: 'Fixture',
+        kind: FlowKind.expense,
+        amountMinor: -1234,
+      );
+      if ((await repository.getAccounts()).single.balanceMinor != 8766 ||
+          (await repository.report(DateRange())).expenseMinor != 1234)
+        throw StateError('Synthetic repository totals did not reconcile.');
+      await repository.close();
+      repository = null;
+      if (hasPlaintextSqliteHeader(ledgerPath))
+        throw StateError('Synthetic repository was not encrypted.');
+      repository = await FinanceRepository.open(
+        ledgerPath,
+        encryptionKey: ledgerKey,
+      );
+      if ((await repository.getAccounts()).single.balanceMinor != 8766 ||
+          (await repository.transactions(DateRange()))
+                  .entries
+                  .single
+                  .amountMinor !=
+              -1234)
+        throw StateError('Synthetic repository did not reopen consistently.');
+      await repository.close();
+      repository = null;
+      final checked = openEncryptedDatabase(
+        ledgerPath,
+        ledgerKey,
+        validateLegacy: (_) {},
+      );
+      try {
+        if (checked.userVersion != 6 ||
+            checked.select('PRAGMA foreign_key_check').isNotEmpty)
+          throw StateError('Synthetic repository schema verification failed.');
+        result['repositorySchemaVersion'] = checked.userVersion;
+      } finally {
+        checked.close();
+      }
+      result['repositoryExactBalanceMinor'] = 8766;
+      result['repositoryReopened'] = true;
+    } finally {
+      await repository?.close();
+      ledgerKey.fillRange(0, ledgerKey.length, 0);
+    }
     result['success'] = true;
   } catch (_) {
     result['success'] = false;
@@ -127,6 +199,11 @@ Future<void> main(List<String> arguments) async {
         if (await vault.read(entry) != null) {
           throw StateError('Synthetic entry cleanup failed.');
         }
+      }
+      if (ownsLedgerEntry) {
+        await vault.delete(ledgerVaultEntry);
+        if (await vault.read(ledgerVaultEntry) != null)
+          throw StateError('Synthetic ledger key cleanup failed.');
       }
       if (directory != null) await directory.delete(recursive: true);
       result['syntheticFixturesRemoved'] = true;
