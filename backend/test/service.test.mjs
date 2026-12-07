@@ -143,11 +143,17 @@ test('failed vault persistence rolls back in-memory mutations and does not retur
   assert.equal((await f.request('/v1/link', {method: 'POST', body: {}})).status, 200);
 });
 
-test('not-ready history gives a retryable error without an unusable empty cursor', async t => {
+test('not-ready history refreshes balances without an unusable empty ledger cursor', async t => {
   const f = await fixture(t, {handlers: {'/transactions/sync': async () => page({next_cursor: '', transactions_update_status: 'NOT_READY'})}});
   const result = await f.sync();
-  assert.equal(result.body.error.code, 'PRODUCT_NOT_READY');
-  assert.equal(result.body.nextCursor, undefined);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.transactionsSynced, false);
+  assert.equal(result.body.historyStatus, 'TRANSACTIONS_UNAVAILABLE');
+  assert.equal(result.body.nextCursor, null);
+  assert.equal(result.body.accounts[0].balanceMinor, 100025);
+  assert.deepEqual(result.body.accounts[0].transactions, []);
+  assert.deepEqual(result.body.accounts[0].removedTransactionIds, []);
+  assert.match(result.body.warnings.join(' '), /Saved history and its sync position were kept/);
 });
 
 test('authenticated request rate is bounded before more provider operations can run', async t => {

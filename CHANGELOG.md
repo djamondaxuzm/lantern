@@ -1,5 +1,20 @@
 # Lantern changes
 
+## 0.5.0 preview — bank recovery and spending overview
+
+- Include authorized USD loan balances in debt and signed net worth. Loan accounts are balance-only; no loan transactions are invented. Repair access / add accounts now lets an existing bank authorization share additional accounts.
+- Refresh usable balances even when transaction history is not ready, retaining the prior ledger and cursor and displaying a warning.
+- Prevent a new authorization from silently creating another copy of the same known accounts. Stable provider identities can reuse the existing connection; heuristic matches require review.
+- Manage bank connections shows live and saved accounts, per-bank failures, possible duplicates, and an explicit connection to keep. Excluding a duplicate pauses its sync and removes its accounts from current totals, spending reports, and goals without deleting records or revoking access. Restoration is explicit; unique history is retained, not merged.
+- Retain installation-independent keys, connector identity, encrypted credentials, and pending authorization on updates. A new authenticated lock protocol safely recovers a crashed new-version connector while refusing to guess about older or foreign locks.
+- Add Last 3 months / Last 6 months with calendar-aware boundaries, weekly/monthly buckets, zero-value gaps, and correctly spaced chart ticks.
+- Add monthly category spending limits, editable amounts, exact remaining/over-limit progress, and refund credits. Goals use reviewed posted expenses across included accounts through today, independent of overview filters.
+- Add an interactive category donut with the full category list and separate treatment of net-refund categories.
+- Map detailed provider categories to useful labels such as Groceries, Restaurants, Coffee, Rent, Utilities, and Shopping, with readable broader fallbacks. Expose category corrections and reviewed merchant rules directly from Transactions; manual and rule categories remain protected during bank sync.
+- Exclude trusted loan proceeds from earned income by classifying them as transfers. Uncertain proceeds require review. During migration, older unconfirmed provider-only loan-proceeds records are flagged for review without rewriting their money, dates, categories, or saved manual/rule/split decisions. Loan repayments are not blindly converted to transfers.
+- Add a playable storm lantern from the app icon and Settings: drag or nudge it, adjust wind/brightness, switch the light, and reset. It respects reduced motion and pauses when hidden or backgrounded.
+- Schema v8 adds goals and reversible bank exclusions; existing balances, source IDs, categories, and sync cursors remain in place. Schema6-to8 additions roll back together on a reserved-object conflict. Older application versions cannot open the upgraded database.
+
 ## 0.4.0 — Unreleased - automatic local bank setup
 
 - The Windows package includes a checksum-pinned Node runtime and its license.

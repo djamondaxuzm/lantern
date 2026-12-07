@@ -58,7 +58,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\branding\lantern-icon.png') -Destination $brandingDestination
     $backendDestination = Join-Path $destination 'backend'
     New-Item -ItemType Directory -Path $backendDestination | Out-Null
-    foreach ($backendFile in @('package.json', 'server.mjs', 'managed-server.mjs', 'service.mjs', 'plaid.mjs', 'vault.mjs')) {
+    foreach ($backendFile in @('package.json', 'server.mjs', 'managed-server.mjs', 'service.mjs', 'plaid.mjs', 'vault.mjs', 'vault-lock.mjs', 'connection-identity.mjs')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot "backend\$backendFile") -Destination $backendDestination
     }
     $backendScriptsDestination = Join-Path $backendDestination 'windows'

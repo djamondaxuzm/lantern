@@ -172,13 +172,19 @@ Choose **Restore backup**, select the `.lantern-backup`, enter its passphrase, c
 
 The recovered copy stays offline; saved bank balances may be old. Use **Return to main workspace** for your existing live connections. Reopen restored copies through **Recovered workspaces**. Recovery is also available from the startup error screen if the original database cannot open. See [moving computers and recovery](INSTALL.md#use-another-computer).
 
+## Update without losing bank connections
+
+Close Lantern, extract the complete new Windows ZIP into a new folder, and run its `Lantern.exe` under the **same Windows user account**. Keep the `data`, `backend`, and `runtime` folders beside the executable. Lantern reopens the separate profile storage and saved bank authorization automatically; the brief app restart pauses refreshes but does not disconnect your banks.
+
+Do not use **Disconnect all banks**, clear app data, or restore a backup to perform an update. If the connector is still finishing work in an older copy, let that copy close and retry the saved setup. A bank may independently require renewed authorization; an update by itself should not. See [the complete update steps](INSTALL.md#update-an-existing-copy).
+
 ## Optional live bank sync
 
 The **Bank sync** panel appears on Accounts/Settings. **Set up bank sync** guides Windows users through saving their own Plaid API credentials and starts the bundled local connector. The secure browser flow then lets you authorize your bank. Return to Lantern to select accounts and confirm the import; **Complete connection** remains available if you finish later.
 
 This local approach requires your own Plaid account, but the app handles connector configuration and startup. Existing remote connectors remain under Advanced; no hosted service is included. No real bank has been connected in development, and institution availability remains to be verified.
 
-Lantern checks on open/resume and periodically while open. **Refresh banks** requests available updates; the provider and bank control how fresh that data is. Failed sync retains saved records and displays the error. Use **Repair bank access** for an existing authorization rather than repeatedly creating new connections. **Disconnect all banks** explicitly revokes backend access while retaining imported local history.
+Lantern checks on open/resume and periodically while open. **Refresh banks** requests available updates; the provider and bank control how fresh that data is. Failed sync retains saved records and displays the error. Use **Repair access / add accounts** for an existing authorization rather than repeatedly creating new connections. **Disconnect all banks** explicitly revokes backend access while retaining imported local history.
 
 ## When something looks wrong
 
@@ -193,3 +199,29 @@ Lantern checks on open/resume and periodically while open. **Refresh banks** req
 | The database cannot open | Preserve the database, key storage, and recovery files. Follow [recovery instructions](SECURITY.md#if-the-database-cannot-open). |
 
 For verification scope and measured performance, see [VALIDATION.md](VALIDATION.md). For technical data flow, see [IMPLEMENTATION.md](IMPLEMENTATION.md).
+
+## Spending categories and monthly limits
+
+Overview → **Where it went** shows your spending by category for the selected period and account. Select **View all categories** to see the full breakdown. Refunds subtract from spending; a category with more refunds than expenses appears separately rather than as a negative slice.
+
+Overview → **Monthly spending goals → Add limit** sets an optional category limit that repeats each calendar month. Goals include reviewed, posted expense allocations across all included accounts through today. They exclude transfers, pending entries, future entries, and items needing review. Overview date/account filters do not change a monthly goal. Changing or removing a limit never changes transactions or account balances. Unused allowance does not carry into the next month. If refunds exceed purchases, the negative spending amount remains visible and increases this month's remaining allowance.
+
+Bank imports use detailed provider categories when available, with readable labels such as **Groceries**, **Restaurants**, **Coffee**, **Rent**, **Utilities**, and **Shopping**. Missing detail falls back to the broader provider category. New and refreshed records receive these labels; unchanged older records are not guessed or silently relabeled. In **Transactions**, edit a category to correct it; future syncs preserve the correction. **Create merchant rule** opens a reviewed exact-merchant rule, initially scoped to that account. **Category rules** lets you manage priority and preview applying rules to older entries. Creating a rule does not silently recategorize history.
+
+**Loan proceeds are borrowed money, not earned income.** High-confidence bank loan-disbursement records are treated as transfers. Uncertain loan-proceeds or cash-advance records need review before they enter income/spending totals. Loan repayments are not automatically treated as transfers: principal, interest, and fees may need different classifications.
+
+On the first upgrade to this version, older unconfirmed records whose provider hints indicate loan proceeds may be marked **Needs review**. Their original amounts, dates, categories, and balances stay intact; only their inclusion in income/spending reports changes until you confirm the classification. Records with manual classifications, manual/file/rule categories, or saved splits keep those decisions.
+
+## Missing loans or duplicate bank connections
+
+For a loan that is missing entirely, choose **Accounts → Bank sync → Repair access / add accounts** for that bank. Share the additional account in the bank/Plaid flow, return, and select the loan. Supported USD loans contribute their signed current balance to debt and net worth; their transaction history is not imported. If the provider does not expose the loan even in this authorization, Lantern cannot manufacture that balance; a clearly labeled manual debt account is the fallback.
+
+Use **Manage bank connections** to compare current accounts, saved accounts and connection errors. If you previously authorized the same accounts twice, verify which connection works and choose **Exclude duplicate**, selecting the working connection to keep. The kept connection must have a successful import. Exclusion is reversible and removes duplicate balances and spending from current totals without deleting the original history or revoking either bank authorization. Any unique history in the excluded connection is retained but hidden from current reports; it is not copied into the keeper. The history chart also excludes these accounts using their originally recorded per-account observations. Raw snapshots remain intact; restoring the connection restores its recorded history. Days with no remaining observed accounts are omitted.
+
+A possible-duplicate badge is a prompt to review, not proof. Provider identities are used where available; a broken older connection may only have matching saved account names at the same institution. Review balances and account details before confirming. To add another account at the same bank, repair the existing connection instead of authorizing the same bank again.
+
+If balances refresh but transaction history is unavailable, Lantern keeps the previous transactions and sync position and shows a warning. This does not mean the financial institution refreshed its own balances at that moment.
+
+## A small lantern to play with
+
+Click the Lantern icon or **Settings → Play with the storm lantern**. Drag it to swing, use the arrow controls, change wind and brightness, switch the light off/on, or reset. It never touches financial data or a network. Motion pauses when the dialog is hidden or the app backgrounds; reduced-motion settings disable automatic swinging.

@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_controller.dart';
 import '../domain/models.dart';
 import 'ui_components.dart';
+import 'category_field.dart';
+import 'rules_page.dart';
 
 Future<void> showEntryDialog(
   BuildContext context,
@@ -377,54 +379,25 @@ class _EntryDialogState extends State<_EntryDialog> {
             textInputAction: TextInputAction.next,
           ),
           const SizedBox(height: 16),
-          TextFormField(
+          CategoryField(
+            fieldKey: const ValueKey('entry-category'),
             controller: _category,
             enabled: !_busy,
-            maxLength: 80,
-            decoration: InputDecoration(
-              labelText: 'Category',
-              helperText: 'Choose a category or type your own.',
-              counterText: '',
-              suffixIcon: PopupMenuButton<String>(
-                enabled: !_busy,
-                tooltip: 'Choose category',
-                icon: const Icon(Icons.expand_more),
-                onSelected: (value) => setState(() => _category.text = value),
-                itemBuilder: (_) =>
-                    <String>{
-                          ...widget.controller.report.categories.map(
-                            (category) => category.category,
-                          ),
-                          ...(_kind == FlowKind.income
-                              ? [
-                                  'Salary',
-                                  'Freelance',
-                                  'Interest',
-                                  'Other income',
-                                ]
-                              : [
-                                  'Housing',
-                                  'Groceries',
-                                  'Dining',
-                                  'Transportation',
-                                  'Shopping',
-                                  'Utilities',
-                                  'Health',
-                                  'Other',
-                                ]),
-                        }
-                        .map(
-                          (category) => PopupMenuItem(
-                            value: category,
-                            child: Text(category),
-                          ),
-                        )
-                        .toList(),
-              ),
-            ),
-            validator: _required,
-            textCapitalization: TextCapitalization.words,
-            textInputAction: TextInputAction.next,
+            suggestions: categorySuggestions(widget.controller, kind: _kind),
+          ),
+          TextButton.icon(
+            key: const ValueKey('create-merchant-rule'),
+            onPressed: _busy
+                ? null
+                : () => showMerchantCategoryRuleDialog(
+                    context,
+                    widget.controller,
+                    merchant: _payee.text,
+                    category: _category.text,
+                    accountId: _account,
+                  ),
+            icon: const Icon(Icons.rule_outlined, size: 17),
+            label: const Text('Create merchant rule'),
           ),
           const SizedBox(height: 16),
           _DateField(
@@ -680,16 +653,25 @@ class _ImportedEntryDialogState extends State<_ImportedEntryDialog> {
                   : 'This inflow counts as income. A refund belongs under Expense / refund, and money moved from your other account is a transfer.',
           }, style: const TextStyle(color: muted, fontSize: 12, height: 1.6)),
           const SizedBox(height: 18),
-          TextFormField(
+          CategoryField(
+            fieldKey: const ValueKey('entry-category'),
             controller: _category,
             enabled: !_busy,
-            maxLength: 80,
-            decoration: const InputDecoration(
-              labelText: 'Category',
-              counterText: '',
-            ),
-            validator: _required,
-            textCapitalization: TextCapitalization.words,
+            suggestions: categorySuggestions(widget.controller, kind: _kind),
+          ),
+          TextButton.icon(
+            key: const ValueKey('create-merchant-rule'),
+            onPressed: _busy
+                ? null
+                : () => showMerchantCategoryRuleDialog(
+                    context,
+                    widget.controller,
+                    merchant: widget.entry.payee,
+                    category: _category.text,
+                    accountId: widget.entry.accountId,
+                  ),
+            icon: const Icon(Icons.rule_outlined, size: 17),
+            label: const Text('Create merchant rule'),
           ),
           if (widget.entry.categoryLocked)
             TextButton.icon(

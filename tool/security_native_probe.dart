@@ -175,7 +175,7 @@ Future<void> main(List<String> arguments) async {
         validateLegacy: (_) {},
       );
       try {
-        if (checked.userVersion != 6 ||
+        if (checked.userVersion != currentFinanceSchemaVersion ||
             checked.select('PRAGMA foreign_key_check').isNotEmpty)
           throw StateError('Synthetic repository schema verification failed.');
         result['repositorySchemaVersion'] = checked.userVersion;

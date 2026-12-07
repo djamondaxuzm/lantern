@@ -10,6 +10,8 @@ import 'package:crypto/crypto.dart';
 
 import '../domain/models.dart';
 import '../domain/bank_models.dart';
+import '../domain/bank_connection_review.dart';
+import '../domain/budget_models.dart';
 import '../domain/csv_models.dart';
 import '../domain/schedule_models.dart';
 import '../domain/category_rule_models.dart';
@@ -23,6 +25,8 @@ import '../security/encrypted_database.dart';
 import '../security/portable_backup.dart' as portable;
 
 part 'finance_bank_import.dart';
+part 'finance_bank_recovery.dart';
+part 'finance_budgets.dart';
 part 'finance_account_valuation.dart';
 part 'finance_csv.dart';
 part 'finance_planning_schema.dart';
@@ -36,6 +40,8 @@ part 'finance_transfer_matching.dart';
 part 'finance_insights.dart';
 part 'finance_ofx.dart';
 part 'finance_csv_profiles.dart';
+
+const currentFinanceSchemaVersion = 8;
 
 const _insertLedgerSql = '''
   INSERT INTO ledger (id, account_id, occurred_on, payee, category, kind, amount_minor, note, is_pending, transfer_group)
@@ -486,7 +492,7 @@ class _Database {
       _validateLegacyDatabase(db);
       final version =
           db.select('PRAGMA user_version').first['user_version'] as int;
-      if (version > 6) {
+      if (version > currentFinanceSchemaVersion) {
         throw StateError(
           'This database was created by a newer app. Update Lantern to open it.',
         );
@@ -544,7 +550,13 @@ class _Database {
       _migratePlanningSchema();
       _migrateCategoryRules();
       _migrateIntegritySchema();
-      _validateLegacyDatabase(db);
+      // These additive migrations commit together. The earlier account table
+      // rebuild needs its own transaction with foreign keys disabled outside it.
+      _atomic(() {
+        _migrateSpendingGoalsSchema();
+        _migrateBankRecoverySchema();
+        _validateLegacyDatabase(db);
+      });
       db.execute('PRAGMA journal_mode = WAL');
       db.execute('PRAGMA synchronous = NORMAL');
       // Additive indexes also cover existing v2 databases. They hold no cached
@@ -575,6 +587,9 @@ class _Database {
 
   Object? handle(String method, Map<String, Object?> args) => switch (method) {
     'accounts' => _accounts(),
+    'spendingGoals' => _loadSpendingGoals(args['now'] as DateTime),
+    'spendingGoalSave' => _saveSpendingGoal(args),
+    'spendingGoalDelete' => _deleteSpendingGoal(args['category'] as String),
     'reconciliationPreview' => _previewReconciliation(args),
     'reconciliationSave' => _saveReconciliation(args),
     'reconciliations' => _reconciliations(args),
@@ -705,6 +720,10 @@ class _Database {
     'seedDemo' => _seedDemo(args['now'] as DateTime),
     'bankState' => _bankState(args['connectionId'] as String),
     'bankStates' => _bankStates(),
+    'bankStoredConnections' => _storedBankConnections(),
+    'bankExcludeDuplicate' => _excludeDuplicateBank(args),
+    'bankReplaceConnection' => _replaceBankConnection(args),
+    'bankRestoreExcluded' => _restoreExcludedBank(args['id'] as String),
     'bankSelection' => _saveBankSelection(args),
     'bankAttempt' => _bankAttempt(
       args['connectionId'] as String,
@@ -788,6 +807,7 @@ class _Database {
       WHERE t.active = 0 AND l.is_pending = 0
       GROUP BY l.account_id
     ) retired ON retired.account_id = a.id
+    WHERE NOT EXISTS(SELECT 1 FROM bank_connection_exclusions x WHERE x.connection_id=b.connection_id)
     ORDER BY a.name COLLATE NOCASE, a.id
   ''')
       .map(

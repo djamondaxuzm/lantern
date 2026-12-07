@@ -191,9 +191,27 @@ extension _InsightOperations on _Database {
         accountId,
         InsightDimension.merchant,
       );
+      final hasExcludedBanks = db
+          .select('SELECT 1 FROM bank_connection_exclusions LIMIT 1')
+          .isNotEmpty;
       final snapshots = db
           .select(
-            '''
+            hasExcludedBanks
+                ? '''
+        WITH recent AS (SELECT * FROM insight_snapshots WHERE day<=? ORDER BY day DESC LIMIT 3660)
+        SELECT s.day,s.captured_at,
+          SUM(CASE WHEN a.balance_minor>=0 THEN a.balance_minor ELSE 0 END) AS assets_minor,
+          SUM(CASE WHEN a.balance_minor<0 THEN -a.balance_minor ELSE 0 END) AS debts_minor,
+          COUNT(*) AS account_count,MIN(a.bank_retrieved_at) AS oldest_bank_balance_at,
+          SUM(CASE WHEN (a.bank_retrieved_at IS NOT NULL AND julianday(s.captured_at)-julianday(a.bank_retrieved_at)>=2)
+            OR(a.bank_retrieved_at IS NULL AND EXISTS(SELECT 1 FROM bank_accounts b WHERE b.account_id=a.account_id))
+            THEN 1 ELSE 0 END) AS stale_bank_count
+        FROM recent s JOIN insight_snapshot_accounts a ON a.day=s.day
+        WHERE NOT EXISTS(SELECT 1 FROM bank_accounts b JOIN bank_connection_exclusions x
+          ON x.connection_id=b.connection_id WHERE b.account_id=a.account_id)
+        GROUP BY s.day ORDER BY s.day
+      '''
+                : '''
         SELECT * FROM (SELECT * FROM insight_snapshots WHERE day<=? ORDER BY day DESC LIMIT 3660) ORDER BY day
       ''',
             [_date(now)],

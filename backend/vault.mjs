@@ -1,6 +1,7 @@
 import {createCipheriv, createDecipheriv, randomBytes, randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile, rename, open, unlink} from 'node:fs/promises';
 import path from 'node:path';
+import {acquireVaultLock} from './vault-lock.mjs';
 
 const aad = Buffer.from('cashflow-private-bank-vault:v1');
 const maximumBytes = 2 * 1024 * 1024;
@@ -38,9 +39,10 @@ export class CredentialVault {
     this.closing = false;
     try {
       await mkdir(path.dirname(this.file), {recursive: true, mode: 0o700});
-      this.lock = await open(`${this.file}.lock`, 'wx', 0o600);
+      this.lock = await acquireVaultLock(this.file, this.key);
+      this.file = this.lock.file;
     }
-    catch { this.loading = false; throw new Error('Credential vault is in use. Stop the other backend; investigate a stale lock before removing it.'); }
+    catch { this.loading = false; throw new Error('Credential vault is in use or its existing lock needs review. Close the other connector; saved credentials were not reset.'); }
     try {
       let bytes;
       try { bytes = await readFile(this.file); }
@@ -65,6 +67,7 @@ export class CredentialVault {
 
   async save() {
     if (!this.lock || this.closing) throw new Error('Credential vault is not open for writing.');
+    this.lock.assertHeld();
     validateState(this.state);
     // Capture each call's state before queuing. Writes finish in call order,
     // and close waits for the final atomic rename before releasing the lock.
@@ -76,6 +79,7 @@ export class CredentialVault {
   }
 
   async writeSnapshot(plaintext) {
+    this.lock.assertHeld();
     const nonce = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
     cipher.setAAD(aad);
@@ -97,7 +101,6 @@ export class CredentialVault {
       const lock = this.lock;
       this.lock = null;
       await lock.close();
-      await unlink(`${this.file}.lock`).catch(() => {});
     }
   }
 }

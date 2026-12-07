@@ -9,6 +9,8 @@ import '../domain/models.dart';
 import 'bank_connection_dialogs.dart';
 import 'bank_connection_panel.dart';
 import 'cashflow_chart.dart';
+import 'spending_goals_panel.dart';
+import 'category_spending_chart.dart';
 import 'entry_dialogs.dart';
 import 'net_worth_summary.dart';
 import 'planning_page.dart';
@@ -20,6 +22,7 @@ import 'integrity_page.dart';
 import 'transaction_integrity_dialogs.dart';
 import 'ofx_import_dialog.dart';
 import 'ui_components.dart';
+import 'storm_lantern.dart';
 
 class CashflowHome extends StatefulWidget {
   const CashflowHome({super.key, required this.controller});
@@ -497,7 +500,7 @@ class _CashflowHomeState extends State<CashflowHome> {
                 const Padding(
                   padding: EdgeInsets.only(left: 5),
                   child: Text(
-                    'EARLY PREVIEW  /  0.3',
+                    'EARLY PREVIEW  /  0.5',
                     style: TextStyle(
                       color: Color(0xFF839C9E),
                       fontSize: 10,
@@ -513,15 +516,29 @@ class _CashflowHomeState extends State<CashflowHome> {
     ),
   );
 
-  Widget _brandMark() => ClipRRect(
-    borderRadius: BorderRadius.circular(8),
-    child: Image.asset(
-      'assets/branding/lantern-icon.png',
-      width: 32,
-      height: 32,
-      semanticLabel: 'Lantern',
-      fit: BoxFit.contain,
-      filterQuality: FilterQuality.medium,
+  Widget _brandMark() => Tooltip(
+    message: 'Play with the storm lantern',
+    child: Semantics(
+      button: true,
+      label: 'Play with the storm lantern',
+      child: InkWell(
+        onTap: () => showStormLanternDialog(context),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.asset(
+              'assets/branding/lantern-icon.png',
+              width: 32,
+              height: 32,
+              excludeFromSemantics: true,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+            ),
+          ),
+        ),
+      ),
     ),
   );
 
@@ -965,6 +982,7 @@ class _CashflowHomeState extends State<CashflowHome> {
           onBegin: () => beginBankConnection(context, c),
           onComplete: () => completeBankConnection(context, c),
           onReconnect: () => showBankReconnectDialog(context, c),
+          onManage: () => showBankConnectionsDialog(context, c),
           onSync: () async {
             try {
               await c.syncBanks(force: true);
@@ -1074,6 +1092,16 @@ class _CashflowHomeState extends State<CashflowHome> {
         now: c.now,
       ),
       const SizedBox(height: 22),
+      SpendingGoalsPanel(
+        summary: c.spendingGoals,
+        loading: c.spendingGoalsLoading,
+        disabled: c.saving || c.syncing,
+        error: c.spendingGoalsError,
+        onRetry: c.loadSpendingGoals,
+        onSave: c.saveSpendingGoal,
+        onDelete: c.deleteSpendingGoal,
+      ),
+      const SizedBox(height: 22),
       LayoutBuilder(
         builder: (context, constraints) {
           if (constraints.maxWidth < 800) {
@@ -1099,83 +1127,10 @@ class _CashflowHomeState extends State<CashflowHome> {
     ];
   }
 
-  Widget _categories() {
-    final categories = c.report.categories;
-    final max = categories.fold<int>(
-      1,
-      (value, category) => math.max(value, category.amountMinor.abs()),
-    );
-    return Surface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SectionTitle(
-            'Where it went',
-            subtitle: 'Net spending by category',
-          ),
-          const SizedBox(height: 20),
-          if (categories.isEmpty)
-            const EmptyState(
-              title: 'No spending yet',
-              message: 'Expenses and refunds will appear here.',
-              icon: Icons.donut_large_outlined,
-            ),
-          for (final category in categories.take(7))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 20),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          category.category,
-                          style: const TextStyle(fontSize: 13, color: ink),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        formatMoney(category.amountMinor),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: ink,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 9),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(
-                      value: category.amountMinor.abs() / max,
-                      minHeight: 6,
-                      backgroundColor: canvas,
-                      valueColor: AlwaysStoppedAnimation(
-                        category.amountMinor < 0
-                            ? teal
-                            : const Color(0xFFC88F6F),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (categories.length > 7)
-            Text(
-              '${categories.length - 7} more categories in your transactions',
-              style: const TextStyle(color: muted, fontSize: 12),
-            ),
-          if (categories.any((category) => category.amountMinor < 0))
-            const Text(
-              'Negative spending means refunds exceeded purchases.',
-              style: TextStyle(color: muted, fontSize: 12, height: 1.5),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget _categories() => CategorySpendingChart(
+    categories: c.report.categories,
+    netExpenseMinor: c.report.expenseMinor,
+  );
 
   Widget _recent() => Surface(
     child: Column(
@@ -1219,6 +1174,14 @@ class _CashflowHomeState extends State<CashflowHome> {
       spacing: 12,
       runSpacing: 8,
       children: [
+        OutlinedButton.icon(
+          key: const ValueKey('transaction-category-rules'),
+          onPressed: c.saving || c.syncing || c.loading
+              ? null
+              : () => showCategoryRulesPage(context, c),
+          icon: const Icon(Icons.rule_outlined, size: 18),
+          label: const Text('Category rules'),
+        ),
         OutlinedButton.icon(
           onPressed: c.saving || c.syncing
               ? null
@@ -1654,8 +1617,14 @@ class _CashflowHomeState extends State<CashflowHome> {
     const SizedBox(height: 20),
     _bankPanel(),
     const SizedBox(height: 20),
+    OutlinedButton.icon(
+      onPressed: () => showStormLanternDialog(context),
+      icon: const Icon(Icons.lightbulb_outline),
+      label: const Text('Play with the storm lantern'),
+    ),
+    const SizedBox(height: 12),
     const Text(
-      'Lantern · Early preview 0.3\nUSD accounts only in this version.',
+      'Lantern · Early preview 0.5\nUSD accounts only in this version.',
       style: TextStyle(color: muted, fontSize: 12, height: 1.8),
     ),
   ];

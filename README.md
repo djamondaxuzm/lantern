@@ -25,6 +25,8 @@ Lantern is a personal cash-flow tracker for understanding your accounts, spendin
 | Compare periods and drill into merchants and categories. | Match transfers and credit-card payments after reviewing both sides. |
 | Build net-worth history from balances actually recorded. | Reconcile statement balances and revisit changed verifications. |
 | Review possible recurring charges, paychecks, and price changes. | Apply merchant category rules and undo supported changes when safe. |
+| Set monthly category limits and see progress. | Correct bank categories and create reviewed merchant rules. |
+| View spending as a category donut over 1, 3, or 6 months. | Review duplicate connections without deleting history. |
 | Plan bills/paychecks and estimate cash over 30 or 90 days. | Make portable encrypted backups or enable local backup rotation. |
 
 Plans and detected patterns never create real transactions automatically. Historical charts do not invent values from before Lantern recorded them. Money is stored in integer cents; the current version supports **USD**.

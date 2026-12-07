@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {createHash, timingSafeEqual, randomUUID} from 'node:crypto';
 import {BankError, downloadDelta, normalizedAccounts} from './plaid.mjs';
+import {accountIdentity, matchingAccounts, duplicateIds} from './connection-identity.mjs';
 
 const hash = value => createHash('sha256').update(value).digest();
 const safeString = (value, max = 256) => typeof value === 'string' && value.length > 0 && value.length <= max && !/[\x00-\x1f]/.test(value);
@@ -10,7 +11,7 @@ function fields(body, allowed) {
 function linkSuccessResults(sessions) {
   return sessions.flatMap(value => [
     ...(Array.isArray(value?.results?.item_add_results) ? value.results.item_add_results : []),
-    ...(value?.on_success ? [{public_token: value.on_success.public_token, institution: value.on_success.metadata?.institution}] : []),
+    ...(value?.on_success ? [{public_token: value.on_success.public_token, institution: value.on_success.metadata?.institution, accounts: value.on_success.metadata?.accounts}] : []),
   ]).filter(value => typeof value?.public_token === 'string' && value.public_token.length <= 2048);
 }
 
@@ -38,10 +39,64 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
     if (!safeString(id) || !Object.hasOwn(vault.state.connections, id)) throw new BankError('NOT_FOUND', 'This bank is not connected to this backend.', 404);
     return vault.state.connections[id];
   }
+  async function rememberIdentity(item, data, id) {
+    // A failed save replaces state with its prior clone. Resolve by ID again
+    // so the next bank in a review batch cannot mutate an abandoned object.
+    const current = id ? connection(id) : item;
+    const identity = accountIdentity(data.accounts, data.item, current.institution);
+    if (JSON.stringify(identity) !== JSON.stringify(current.identity)) {
+      await mutate(() => { (id ? connection(id) : current).identity = identity; });
+    }
+    return identity;
+  }
+  async function populateRelatedIdentities(identity, exceptId = null) {
+    for (const [id, other] of Object.entries(vault.state.connections)) {
+      if (id === exceptId || other.identity?.accounts?.length) continue;
+      const name = (other.institution || '').trim().toLowerCase();
+      if (!name || name === 'connected bank' || name !== identity.institution.toLowerCase()) continue;
+      const data = await plaid.call('/accounts/get', {access_token: other.accessToken});
+      await rememberIdentity(other, data, id);
+    }
+  }
   async function accountsFor(item, selectedIds = null) {
     const data = await plaid.call('/accounts/get', {access_token: item.accessToken});
     const institution = data.item?.institution_name || item.institution || 'Connected bank';
-    return normalizedAccounts(data.accounts, institution, clock().toISOString(), selectedIds);
+    const id = Object.entries(vault.state.connections).find(([, value]) => value === item)?.[0];
+    const identity = await rememberIdentity(item, data, id);
+    const normalized = normalizedAccounts(data.accounts, institution, clock().toISOString(), selectedIds);
+    if (!selectedIds) {
+      try { await populateRelatedIdentities(identity, id); }
+      catch { normalized.warnings.push('An existing connection to this bank could not be checked for duplicates. Review bank connections before importing another copy.'); }
+    }
+    return {...normalized, duplicateConnectionIds: id ? duplicateIds(vault.state.connections, id) : []};
+  }
+  async function reviewConnections() {
+    const connections = [];
+    const entries = Object.entries(vault.state.connections);
+    // Read institutions concurrently in small batches; commit metadata serially.
+    for (let offset = 0; offset < entries.length; offset += 4) {
+      const batch = entries.slice(offset, offset + 4);
+      const responses = await Promise.allSettled(batch.map(([, item]) =>
+        plaid.call('/accounts/get', {access_token: item.accessToken})));
+      for (let index = 0; index < batch.length; index++) {
+        const [id, item] = batch[index], response = responses[index];
+        let accounts = [], warnings = [], error;
+        if (response.status === 'fulfilled') {
+          try {
+            await rememberIdentity(item, response.value, id);
+            ({accounts, warnings} = normalizedAccounts(response.value.accounts,
+              response.value.item?.institution_name || item.institution, clock().toISOString()));
+          } catch { error = 'Account details could not be verified. Saved records are preserved.'; }
+        } else {
+          error = response.reason instanceof BankError ? response.reason.message
+            : 'This bank is unavailable. Saved records are preserved.';
+        }
+        connections.push({id, institution: item.institution || item.identity?.institution || 'Connected bank',
+          accounts, warnings, ...(error ? {error} : {})});
+      }
+    }
+    for (const item of connections) item.duplicateConnectionIds = duplicateIds(vault.state.connections, item.id);
+    return {connections};
   }
   async function recoverSession(session) {
     if (session.connectionId) return session.connectionId;
@@ -60,14 +115,44 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       return session.connectionId;
     }
     if (!result && !session.publicToken) return null;
-    if (!session.publicToken) await mutate(() => {
-      session.publicToken = result.public_token;
-      session.institution = typeof result.institution?.name === 'string' ? result.institution.name.slice(0, 100) : 'Connected bank';
-    });
+    if (!session.publicToken) {
+      const identity = accountIdentity(result.accounts, result.institution);
+      await mutate(() => {
+        session.publicToken = result.public_token;
+        session.identity = identity;
+        session.institution = typeof result.institution?.name === 'string' ? result.institution.name.slice(0, 100) : 'Connected bank';
+      });
+    }
+    // Recheck persisted public-token retries too: another recovered session
+    // may have connected these accounts after the original exchange failed.
+    const identity = session.identity;
+    if (Array.isArray(identity?.accounts) && identity.accounts.length) {
+      try { await populateRelatedIdentities(identity); }
+      catch { throw new BankError('DUPLICATE_REVIEW_REQUIRED',
+        'An existing connection to this bank needs attention. Use Manage bank connections to repair it before adding another copy.', 409); }
+      const existing = Object.entries(vault.state.connections);
+      const certain = existing.filter(([, item]) =>
+        matchingAccounts(identity, item.identity, {authoritativeOnly: true}).length);
+      if (certain.length === 1) {
+        await mutate(() => {
+          session.connectionId = certain[0][0];
+          session.notice = 'This bank account was already connected. Its existing connection was reused. Use Repair access / add accounts to share additional accounts without linking the bank again.';
+          delete session.publicToken; delete session.linkToken;
+        });
+        return certain[0][0];
+      }
+      // A shared mask/name is useful for review, but cannot silently choose
+      // one Item over another or discard an unfinished authorization.
+      if (certain.length > 1 || existing.some(([, item]) =>
+        matchingAccounts(identity, item.identity).length)) {
+        throw new BankError('DUPLICATE_REVIEW_REQUIRED',
+          'This may duplicate an existing bank connection. Use Manage bank connections to review the accounts and choose which connection to keep.', 409);
+      }
+    }
     const exchanged = await plaid.call('/item/public_token/exchange', {public_token: session.publicToken});
     if (!safeString(exchanged.item_id) || !safeString(exchanged.access_token, 2048)) throw new BankError('INVALID_BANK_DATA', 'Plaid returned incomplete bank credentials.');
     await mutate(() => {
-      Object.defineProperty(vault.state.connections, exchanged.item_id, {value: {accessToken: exchanged.access_token, institution: session.institution || 'Connected bank', createdAt: clock().toISOString()}, enumerable: true, writable: true, configurable: true});
+      Object.defineProperty(vault.state.connections, exchanged.item_id, {value: {accessToken: exchanged.access_token, institution: session.institution || 'Connected bank', identity: session.identity, createdAt: clock().toISOString()}, enumerable: true, writable: true, configurable: true});
       session.connectionId = exchanged.item_id;
       delete session.publicToken; delete session.linkToken;
     });
@@ -85,12 +170,14 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       try { await recoverSession(session); }
       catch { warnings.push('An unfinished bank authorization could not be recovered yet. Its encrypted recovery details were kept; retry before creating a replacement connection.'); }
     }
-    return {connections: Object.entries(vault.state.connections).map(([id, value]) => ({id, institution: value.institution || 'Connected bank', createdAt: value.createdAt})), warnings: [...new Set(warnings)]};
+    return {connections: Object.entries(vault.state.connections).map(([id, value]) => ({id, institution: value.institution || 'Connected bank', createdAt: value.createdAt,
+      duplicateConnectionIds: duplicateIds(vault.state.connections, id)})), warnings: [...new Set(warnings)]};
   }
   async function dispatch(method, pathname, body) {
     if (method === 'GET' || method === 'DELETE') fields(body, []);
     if (method === 'GET' && pathname === '/v1/status') return {version: 1, provider: 'plaid', environment: plaid.environment, instanceId: vault.state.userId, connections: Object.keys(vault.state.connections).length};
     if (method === 'GET' && pathname === '/v1/connections') return recoveredConnections();
+    if (method === 'GET' && pathname === '/v1/connections/review') return reviewConnections();
     if (method === 'POST' && pathname === '/v1/link') {
       fields(body, ['reconnectId']);
       const reconnectId = body.reconnectId;
@@ -102,10 +189,11 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       const request = {
         user: {client_user_id: vault.state.userId}, client_name: 'Lantern', country_codes: ['US'], language: 'en',
         hosted_link: {url_lifetime_seconds: 1800},
-        ...(reconnect ? {access_token: reconnect.accessToken} : {
+        ...(reconnect ? {access_token: reconnect.accessToken, update: {account_selection_enabled: true}} : {
           products: ['transactions'], transactions: {days_requested: 365},
-          account_filters: {depository: {account_subtypes: ['checking', 'savings']}, credit: {account_subtypes: ['credit card']}},
         }),
+        account_filters: {depository: {account_subtypes: ['checking', 'savings']},
+          credit: {account_subtypes: ['credit card']}, loan: {account_subtypes: ['all']}},
       };
       const linked = await plaid.call('/link/token/create', request);
       let uri;
@@ -127,12 +215,15 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       if (!session) throw new BankError('NOT_FOUND', 'This authorization session was not found.', 404);
       if (session.connectionId) {
         const normalized = await accountsFor(connection(session.connectionId));
-        return {status: 'ready', connectionId: session.connectionId, ...normalized};
+        return {status: 'ready', connectionId: session.connectionId, ...normalized,
+          warnings: [...normalized.warnings, ...(session.notice ? [session.notice] : [])]};
       }
       if (Date.parse(session.expiresAt) < clock().getTime()) throw new BankError('LINK_EXPIRED', 'Bank authorization expired. Start a new connection.', 410);
       const id = await recoverSession(session);
       if (!id) return {status: 'pending'};
-      return {status: 'ready', connectionId: id, ...await accountsFor(connection(id))};
+      const normalized = await accountsFor(connection(id));
+      return {status: 'ready', connectionId: id, ...normalized,
+        warnings: [...normalized.warnings, ...(session.notice ? [session.notice] : [])]};
     }
     if (sessionMatch && method === 'DELETE') {
       const session = vault.state.sessions[sessionMatch[1]];
@@ -156,7 +247,23 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       // Confirm selection before downloading the item-wide delta. Keep the
       // item cursor (not per-account cursors), filtering only after retrieval.
       const normalized = await accountsFor(item, selectedIds);
-      const delta = await downloadDelta(plaid, item.accessToken, body.cursor, selectedIds);
+      const transactionIds = new Set(normalized.accounts.filter(a => a.supportsTransactions !== false).map(a => a.id));
+      let delta;
+      if (!transactionIds.size) {
+        normalized.warnings.push('Loan balances are included in debt and net worth. Loan transaction history is not imported.');
+        return {connectionId: body.connectionId, ...normalized, nextCursor: body.cursor ?? null,
+          transactionsSynced: false, fetchedAt: clock().toISOString(), historyStatus: 'BALANCES_ONLY'};
+      }
+      try {
+        delta = await downloadDelta(plaid, item.accessToken, body.cursor, transactionIds);
+      } catch (error) {
+        // Current account balances are independently usable. Never advance the
+        // ledger cursor or replace history after an incomplete transaction fetch.
+        if (!(error instanceof BankError)) throw error;
+        normalized.warnings.push('Balances updated; transaction history could not refresh. Saved history and its sync position were kept. ' + error.message);
+        return {connectionId: body.connectionId, ...normalized, nextCursor: body.cursor ?? null,
+          transactionsSynced: false, fetchedAt: clock().toISOString(), historyStatus: 'TRANSACTIONS_UNAVAILABLE'};
+      }
       const byId = new Map(normalized.accounts.map(a => [a.id, a]));
       for (const row of delta.changes) {
         const account = byId.get(row.accountId);
@@ -169,7 +276,7 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       if (missing) throw new BankError('ACCOUNT_CHANGED', 'An account in this update is unavailable or unsupported. Saved data and the sync cursor are unchanged.');
       if (delta.status === 'NOT_READY') normalized.warnings.push('Plaid is still preparing transaction history. Sync again in a few minutes.');
       if (delta.status === 'INITIAL_UPDATE_COMPLETE') normalized.warnings.push('Recent transactions are ready; older history is still downloading at Plaid.');
-      return {connectionId: body.connectionId, ...normalized, nextCursor: delta.nextCursor, fetchedAt: clock().toISOString(), historyStatus: delta.status};
+      return {connectionId: body.connectionId, ...normalized, nextCursor: delta.nextCursor, transactionsSynced: true, fetchedAt: clock().toISOString(), historyStatus: delta.status};
     }
     const deleteMatch = /^\/v1\/connections\/([^/]+)$/.exec(pathname);
     if (method === 'DELETE' && deleteMatch) {

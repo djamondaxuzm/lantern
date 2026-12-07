@@ -41,6 +41,7 @@ class BankAccountSnapshot {
     required this.transactions,
     this.transactionsComplete = true,
     this.removedTransactionIds = const [],
+    this.supportsTransactions = true,
   });
 
   final String id;
@@ -59,6 +60,7 @@ class BankAccountSnapshot {
 
   /// Explicit provider removals only; never synthesize this list from absence.
   final List<String> removedTransactionIds;
+  final bool supportsTransactions;
 
   String get accountKey => jsonEncode([providerConnectionId, id]);
 }
@@ -74,6 +76,7 @@ class BankSyncBatch {
     this.warnings = const [],
     this.nextCursor,
     this.expectedCursor,
+    this.balanceOnly = false,
   });
 
   final String connectionId;
@@ -88,6 +91,9 @@ class BankSyncBatch {
   /// Cursor used to fetch this delta. Prevents concurrent stale responses from
   /// overwriting a more recent committed provider cursor.
   final String? expectedCursor;
+
+  /// Current balances without a complete transaction delta. Preserve the cursor.
+  final bool balanceOnly;
 }
 
 class BankSyncState {
@@ -101,10 +107,12 @@ class BankSyncState {
     this.lastError,
     this.warnings = const [],
     this.cursor,
+    this.excluded = false,
   });
 
   final String connectionId;
   final bool enabled;
+  final bool excluded;
   final Set<String> selectedAccountKeys;
   final Map<String, AccountKind> selectedAccountKinds;
   final DateTime? lastAttemptAt;

@@ -4,6 +4,7 @@ import '../app_controller.dart';
 import '../domain/category_rule_models.dart';
 import '../domain/models.dart';
 import 'bank_connection_panel.dart';
+import 'category_field.dart';
 import 'ui_components.dart';
 
 Future<void> showCategoryRulesPage(
@@ -12,6 +13,37 @@ Future<void> showCategoryRulesPage(
 ) => Navigator.of(context).push<void>(
   MaterialPageRoute(builder: (_) => CategoryRulesPage(controller: controller)),
 );
+
+Future<void> showMerchantCategoryRuleDialog(
+  BuildContext context,
+  AppController controller, {
+  required String merchant,
+  required String category,
+  required String accountId,
+}) async {
+  FocusScope.of(context).unfocus();
+  final cleanMerchant = merchant.trim(), cleanCategory = category.trim();
+  if (cleanMerchant.isEmpty || cleanCategory.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Enter a merchant and category first.')),
+    );
+    return;
+  }
+  final name = '$cleanMerchant: $cleanCategory';
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _RuleEditor(
+      controller: controller,
+      seed: CategoryRule(
+        name: name.length > 120 ? name.substring(0, 120) : name,
+        merchantText: cleanMerchant,
+        category: cleanCategory,
+        matchMode: CategoryMatchMode.exact,
+        accountId: accountId,
+      ),
+    ),
+  );
+}
 
 class CategoryRulesPage extends StatefulWidget {
   const CategoryRulesPage({super.key, required this.controller});
@@ -274,25 +306,27 @@ class _CategoryRulesPageState extends State<CategoryRulesPage> {
 }
 
 class _RuleEditor extends StatefulWidget {
-  const _RuleEditor({required this.controller, this.rule});
+  const _RuleEditor({required this.controller, this.rule, this.seed});
   final AppController controller;
-  final CategoryRule? rule;
+  final CategoryRule? rule, seed;
   @override
   State<_RuleEditor> createState() => _RuleEditorState();
 }
 
 class _RuleEditorState extends State<_RuleEditor> {
   final _form = GlobalKey<FormState>();
-  late final _name = TextEditingController(text: widget.rule?.name ?? '');
+  late final _name = TextEditingController(
+    text: (widget.rule ?? widget.seed)?.name ?? '',
+  );
   late final _merchant = TextEditingController(
-    text: widget.rule?.merchantText ?? '',
+    text: (widget.rule ?? widget.seed)?.merchantText ?? '',
   );
   late final _category = TextEditingController(
-    text: widget.rule?.category ?? '',
+    text: (widget.rule ?? widget.seed)?.category ?? '',
   );
   late CategoryMatchMode _mode =
-      widget.rule?.matchMode ?? CategoryMatchMode.contains;
-  late String _account = widget.rule?.accountId ?? '';
+      (widget.rule ?? widget.seed)?.matchMode ?? CategoryMatchMode.contains;
+  late String _account = (widget.rule ?? widget.seed)?.accountId ?? '';
   bool _busy = false;
   String? _error;
   @override
@@ -362,6 +396,13 @@ class _RuleEditorState extends State<_RuleEditor> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.seed != null) ...[
+                  const Text(
+                    'Review this exact-merchant rule before saving. It applies to future eligible imports. Existing transactions stay unchanged until you review and apply a preview from Category rules.',
+                    style: TextStyle(color: muted, fontSize: 12, height: 1.5),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 _field(_name, 'Rule name', 'rule-name', 120),
                 const SizedBox(height: 16),
                 _field(_merchant, 'Merchant text', 'rule-merchant', 200),
@@ -392,7 +433,12 @@ class _RuleEditorState extends State<_RuleEditor> {
                   style: TextStyle(color: muted, fontSize: 12, height: 1.5),
                 ),
                 const SizedBox(height: 16),
-                _field(_category, 'Category', 'rule-category', 80),
+                CategoryField(
+                  fieldKey: const ValueKey('rule-category'),
+                  controller: _category,
+                  enabled: !_busy,
+                  suggestions: categorySuggestions(widget.controller),
+                ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   initialValue: _account,

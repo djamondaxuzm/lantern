@@ -646,7 +646,7 @@ void main() {
       raw.select('SELECT amount_minor FROM ledger').single['amount_minor'],
       -321,
     );
-    expect(raw.select('PRAGMA user_version').single['user_version'], 6);
+    expect(raw.select('PRAGMA user_version').single['user_version'], currentFinanceSchemaVersion);
     raw.close();
   });
 

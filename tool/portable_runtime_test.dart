@@ -59,7 +59,7 @@ void main() {
       expect(security['legacyVaultPathPreserved'], isTrue);
       expect(security['isolatedVaultFile'], isTrue);
       expect(security['vaultFileLockUsed'], isTrue);
-      expect(security['repositorySchemaVersion'], 6);
+      expect(security['repositorySchemaVersion'], 8);
       expect(security['repositoryExactBalanceMinor'], 8766);
       expect(security['repositoryReopened'], isTrue);
     },

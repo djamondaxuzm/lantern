@@ -2,7 +2,14 @@ enum AccountKind { checking, savings, creditCard, cash, asset, liability }
 
 enum FlowKind { income, expense, transfer }
 
-enum ReportPeriod { thisMonth, last30Days, thisYear, allTime }
+enum ReportPeriod {
+  thisMonth,
+  last30Days,
+  last3Months,
+  last6Months,
+  thisYear,
+  allTime,
+}
 
 // A deliberately bounded amount avoids both accidental extra digits and
 // imprecise conversions when amounts eventually cross an API boundary.
@@ -132,6 +139,8 @@ class DateRange {
         ReportPeriod.thisMonth => DateTime(now.year, now.month),
         // Calendar arithmetic also works across daylight-saving transitions.
         ReportPeriod.last30Days => DateTime(now.year, now.month, now.day - 29),
+        ReportPeriod.last3Months => _calendarMonthsBefore(tomorrow, 3),
+        ReportPeriod.last6Months => _calendarMonthsBefore(tomorrow, 6),
         ReportPeriod.thisYear => DateTime(now.year),
         ReportPeriod.allTime => null,
       },
@@ -141,6 +150,19 @@ class DateRange {
 
   final DateTime? start;
   final DateTime? endExclusive;
+}
+
+// Anchor rolling calendar-month windows to the exclusive end, just as the
+// 30-day view counts today plus the preceding 29 dates. Clamp the target day
+// rather than allowing DateTime to overflow short months into the next month.
+DateTime _calendarMonthsBefore(DateTime endExclusive, int months) {
+  final target = DateTime(endExclusive.year, endExclusive.month - months);
+  final lastDay = DateTime(target.year, target.month + 1, 0).day;
+  return DateTime(
+    target.year,
+    target.month,
+    endExclusive.day < lastDay ? endExclusive.day : lastDay,
+  );
 }
 
 class DailyFlow {
@@ -230,6 +252,8 @@ String formatDate(DateTime date) =>
 String periodLabel(ReportPeriod period) => switch (period) {
   ReportPeriod.thisMonth => 'This month',
   ReportPeriod.last30Days => 'Last 30 days',
+  ReportPeriod.last3Months => 'Last 3 months',
+  ReportPeriod.last6Months => 'Last 6 months',
   ReportPeriod.thisYear => 'This year',
   ReportPeriod.allTime => 'All time',
 };

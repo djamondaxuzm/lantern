@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import '../domain/bank_connection_preview.dart';
+import '../domain/bank_connection_review.dart';
 import '../domain/bank_models.dart';
 import '../domain/models.dart';
 
@@ -300,6 +301,32 @@ class BankBackend {
     return _preview(data);
   }
 
+  Future<List<BankConnectionReview>> reviewConnections() async {
+    final value = await _request('GET', '/v1/connections/review');
+    final records = value['connections'];
+    if (records is! List || records.length > 1000) {
+      throw const BankConnectionException(
+        'The bank connection list is invalid.',
+      );
+    }
+    final seen = <String>{};
+    return records.map((raw) {
+      final row = raw as Map<String, dynamic>;
+      final id = _text(row['id'], 256);
+      if (!seen.add(id))
+        throw const BankConnectionException(
+          'Duplicate connection identifiers.',
+        );
+      return BankConnectionReview(
+        id: id,
+        institution: _text(row['institution'], 100),
+        accounts: _accounts(row, DateTime.now()),
+        duplicateConnectionIds: _duplicateIds(row),
+        error: row['error'] == null ? null : _text(row['error'], 500),
+      );
+    }).toList();
+  }
+
   Future<void> cancelLink(String sessionId) async {
     await _request('DELETE', '/v1/link/${Uri.encodeComponent(sessionId)}');
   }
@@ -338,8 +365,13 @@ Future<BankSyncBatch> _decodeBankBatch(
   BankSyncState state,
   DateTime now,
 ) => Isolate.run(() {
+  final balanceOnly = value['transactionsSynced'] == false;
   if (value['connectionId'] != state.connectionId ||
-      value['nextCursor'] is! String)
+      (value.containsKey('transactionsSynced') &&
+          value['transactionsSynced'] is! bool) ||
+      (balanceOnly
+          ? value['nextCursor'] != state.cursor
+          : value['nextCursor'] is! String))
     throw const BankConnectionException(
       'The bank update did not match the requested connection.',
     );
@@ -349,7 +381,8 @@ Future<BankSyncBatch> _decodeBankBatch(
     requestedFrom: DateTime(1900),
     requestedTo: DateTime(now.year, now.month, now.day + 1),
     fetchedAt: now,
-    nextCursor: value['nextCursor'] as String,
+    nextCursor: value['nextCursor'] as String?,
+    balanceOnly: balanceOnly,
     expectedCursor: state.cursor,
     warnings: _warnings(value),
   );
@@ -360,7 +393,15 @@ BankConnectionPreview _preview(Map<String, dynamic> value) =>
       connectionId: _text(value['connectionId'], 256),
       accounts: _accounts(value, DateTime.now()),
       warnings: _warnings(value),
+      duplicateConnectionIds: _duplicateIds(value),
     );
+
+List<String> _duplicateIds(Map<String, dynamic> value) {
+  final ids = value['duplicateConnectionIds'] ?? const [];
+  if (ids is! List || ids.length > 1000)
+    throw const BankConnectionException('Invalid duplicate bank metadata.');
+  return ids.map((id) => _text(id, 256)).toSet().toList();
+}
 
 List<String> _warnings(Map<String, dynamic> value) =>
     ((value['warnings'] ?? []) as List)
@@ -421,6 +462,12 @@ List<BankAccountSnapshot> _accounts(
       throw const BankConnectionException(
         'The bank returned a duplicate account.',
       );
+    if (value.containsKey('supportsTransactions') &&
+        value['supportsTransactions'] is! bool) {
+      throw const BankConnectionException(
+        'Invalid account transaction support.',
+      );
+    }
     final transactions = value['transactions'] as List;
     if (transactions.length > 100000)
       throw const BankConnectionException(
@@ -441,6 +488,7 @@ List<BankAccountSnapshot> _accounts(
         // the institution refreshed it at precisely that instant.
         balanceAt: observedAt,
         transactionsComplete: false,
+        supportsTransactions: value['supportsTransactions'] != false,
         removedTransactionIds: ((value['removedTransactionIds'] ?? []) as List)
             .map((id) => _text(id, 256))
             .toList(),

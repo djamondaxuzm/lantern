@@ -119,7 +119,7 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(
-        find.widgetWithText(OutlinedButton, 'Repair bank access'),
+        find.widgetWithText(OutlinedButton, 'Repair access / add accounts'),
       );
       expect(repairs, 1);
       expect(find.textContaining('Bank imports active'), findsNothing);

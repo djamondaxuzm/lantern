@@ -1,0 +1,477 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:cashflow/app_controller.dart';
+import 'package:cashflow/banking/bank_backend.dart';
+import 'package:cashflow/data/finance_repository.dart';
+import 'package:cashflow/domain/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../test_vault.dart';
+
+const _pairing = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+/// Loopback HTTP + real encrypted database, with synthetic provider facts only.
+class _RecoveryBackend {
+  _RecoveryBackend(this.today);
+  late HttpServer server;
+  final ids = <String>{};
+  final failedSyncIds = <String>{};
+  final syncRequests = <Map<String, dynamic>>[];
+  final previewDuplicates = <String, List<String>>{};
+  String nextId = 'item-old';
+  String? invalidId;
+  bool loanOnly = false, invalidBalanceCursor = false;
+  int loanBalance = -1000000;
+  String get url => 'http://127.0.0.1:${server.port}';
+  final DateTime today;
+
+  List<Map<String, Object?>> accounts({bool transactions = false}) => [
+    if (!loanOnly)
+      {
+        'id': 'savings',
+        'name': 'Member savings',
+        'institution': 'Synthetic Credit Union',
+        'currency': 'USD',
+        'kind': 'savings',
+        'balanceMinor': 2500,
+        'supportsTransactions': true,
+        'transactionsComplete': false,
+        'transactions': transactions
+            ? [
+                {
+                  'id': 'purchase-1',
+                  'occurredOn': today.toIso8601String().substring(0, 10),
+                  'amountMinor': -1250,
+                  'description': 'Synthetic grocery',
+                  'isPending': false,
+                  'kindHint': 'expense',
+                  'categoryHint': 'Groceries',
+                },
+              ]
+            : [],
+        'removedTransactionIds': [],
+      },
+    {
+      'id': 'loan',
+      'name': 'Member loan',
+      'institution': 'Synthetic Credit Union',
+      'currency': 'USD',
+      'kind': 'liability',
+      'balanceMinor': loanBalance,
+      'supportsTransactions': false,
+      'transactionsComplete': false,
+      'transactions': [],
+      'removedTransactionIds': [],
+    },
+  ];
+
+  Map<String, Object?> preview(String id) => {
+    'status': 'ready',
+    'connectionId': id,
+    'accounts': accounts(),
+    'warnings': [],
+    'duplicateConnectionIds': previewDuplicates[id] ?? [],
+  };
+
+  Future<void> start() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final input = await utf8.decoder.bind(request).join();
+      final body = input.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(input) as Map<String, dynamic>;
+      final path = request.uri.path;
+      request.response.headers.contentType = ContentType.json;
+      Object response;
+      if (request.headers.value(HttpHeaders.authorizationHeader) !=
+          'Bearer $_pairing') {
+        request.response.statusCode = 401;
+        response = {
+          'error': {
+            'code': 'UNAUTHORIZED',
+            'message': 'Synthetic credential rejected',
+          },
+        };
+      } else if (path == '/v1/status') {
+        response = {
+          'version': 1,
+          'provider': 'plaid',
+          'environment': 'sandbox',
+          'instanceId': 'synthetic-recovery-connector',
+        };
+      } else if (path == '/v1/connections') {
+        response = {
+          'connections': [
+            for (final id in ids)
+              {'id': id, 'institution': 'Synthetic Credit Union'},
+          ],
+        };
+      } else if (path == '/v1/connections/review') {
+        response = {
+          'connections': [
+            for (final id in ids)
+              {
+                'id': id, 'institution': 'Synthetic Credit Union',
+                'accounts': id == invalidId ? [] : accounts(),
+                // Old stored tokens had no durable account identity metadata.
+                'duplicateConnectionIds': previewDuplicates[id] ?? [],
+                if (id == invalidId)
+                  'error': 'Synthetic authorization needs repair',
+              },
+          ],
+        };
+      } else if (path == '/v1/link') {
+        if (body['reconnectId'] is String)
+          nextId = body['reconnectId'] as String;
+        response = {
+          'sessionId': 'session-$nextId',
+          'url': 'https://cdn.plaid.com/link/synthetic',
+        };
+      } else if (path.startsWith('/v1/link/session-')) {
+        final id = path.substring('/v1/link/session-'.length);
+        if (request.method == 'DELETE') {
+          response = {'cancelled': true};
+        } else {
+          ids.add(id);
+          response = preview(id);
+        }
+      } else if (path.startsWith('/v1/connections/') &&
+          path.endsWith('/accounts')) {
+        final id = path.split('/')[3];
+        response = preview(id);
+      } else if (path == '/v1/sync') {
+        syncRequests.add(Map.of(body));
+        final id = body['connectionId'] as String;
+        if (id == invalidId || failedSyncIds.contains(id)) {
+          request.response.statusCode = 409;
+          response = {
+            'error': {
+              'code': 'ITEM_LOGIN_REQUIRED',
+              'message': 'Synthetic authorization needs repair',
+            },
+          };
+        } else {
+          response = {
+            'connectionId': id,
+            'accounts': accounts(transactions: !loanOnly),
+            'transactionsSynced': !loanOnly,
+            'nextCursor': loanOnly
+                ? (invalidBalanceCursor
+                      ? 'unexpected-new-cursor'
+                      : body['cursor'])
+                : 'cursor-$id',
+            'warnings': [],
+          };
+        }
+      } else {
+        request.response.statusCode = 404;
+        response = {
+          'error': {'code': 'NOT_FOUND', 'message': 'Unknown synthetic route'},
+        };
+      }
+      request.response.write(jsonEncode(response));
+      await request.response.close();
+    });
+  }
+
+  Future<void> close() => server.close(force: true);
+}
+
+void main() {
+  late Directory directory;
+  late _RecoveryBackend backend;
+  late TestVault vault;
+  late AppController controller;
+  // Reopen advances the synthetic clock while keeping all observations in the
+  // real past; the repository correctly rejects future bank observations.
+  final now = DateTime.now().subtract(const Duration(hours: 1));
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp(
+      'lantern-recovery-workflow-',
+    );
+    backend = _RecoveryBackend(calendarDate(now));
+    await backend.start();
+    vault = TestVault();
+    controller = await AppController.open(
+      directory: directory.path,
+      demo: false,
+      vault: vault,
+      now: now,
+    );
+    await controller.configureBankBackend(backend.url, _pairing);
+  });
+  tearDown(() async {
+    await controller.close();
+    controller.dispose();
+    await backend.close();
+    await directory.delete(recursive: true);
+  });
+
+  Future<void> link(String id) async {
+    backend.nextId = id;
+    await controller.beginBankLink();
+    final preview = (await controller.completeBankLink())!;
+    await controller.confirmBankConnection(
+      preview.accounts.map((a) => a.accountKey).toSet(),
+    );
+  }
+
+  Future<void> reopen({int minutes = 20}) async {
+    await controller.close();
+    controller.dispose();
+    controller = await AppController.open(
+      directory: directory.path,
+      demo: false,
+      vault: vault,
+      now: now.add(Duration(minutes: minutes)),
+    );
+  }
+
+  test('old duplicate recovery preserves encrypted history, keys and cursor across reopen', () async {
+    await link('item-old');
+    await link('item-new');
+    expect(controller.netWorth.netMinor, -1995000);
+    expect(controller.report.expenseMinor, 2500);
+    final originalIds = controller.entries.map((e) => e.id).toSet();
+    final secretsBefore = Map<String, String>.of(vault.values);
+    final path = controller.databasePath;
+    backend.invalidId = 'item-old';
+
+    final review = await controller.reviewBankConnections();
+    final old = review.singleWhere((r) => r.id == 'item-old');
+    expect(old.accounts, isEmpty);
+    expect(old.savedAccounts, hasLength(2));
+    expect(old.duplicateConnectionIds, contains('item-new'));
+    expect(old.error, isNotNull);
+    await controller.excludeDuplicateBank('item-old', 'item-new');
+    expect(controller.accounts, hasLength(2));
+    expect(controller.netWorth.assetsMinor, 2500);
+    expect(controller.netWorth.debtsMinor, 1000000);
+    expect(controller.netWorth.netMinor, -997500);
+    expect(controller.report.expenseMinor, 1250);
+    expect(controller.hasPendingBankConnection, false);
+
+    await reopen();
+    expect(controller.databasePath, path);
+    expect(vault.values, secretsBefore);
+    expect(controller.hasPendingBankConnection, false);
+    expect(controller.bankConnections.single.connectionId, 'item-new');
+    expect(controller.entries, hasLength(1));
+    backend.syncRequests.clear();
+    await controller.syncBanks();
+    expect(controller.bankSyncError, isNull);
+    expect(backend.syncRequests.map((r) => r['connectionId']), ['item-new']);
+    expect(backend.syncRequests.single['cursor'], 'cursor-item-new');
+    final includedIds = controller.entries.map((e) => e.id).toSet();
+    expect(originalIds.containsAll(includedIds), true);
+
+    // Read the same temporary encrypted fixture to verify excluded state,
+    // without using or exposing any real workspace key.
+    await controller.close();
+    final key = base64Decode(vault.values['cashflow.database.v1.sandbox']!);
+    final repo = await FinanceRepository.open(path, encryptionKey: key);
+    key.fillRange(0, key.length, 0);
+    try {
+      final state = await repo.getBankSyncState('item-old');
+      expect(state.excluded, true);
+      expect(state.enabled, false);
+      expect(state.cursor, 'cursor-item-old');
+      expect(
+        (await repo.getStoredBankConnections())
+            .singleWhere((r) => r.id == 'item-old')
+            .accounts
+            .fold<int>(0, (n, a) => n + a.transactionCount),
+        1,
+      );
+    } finally {
+      await repo.close();
+    }
+    controller.dispose();
+    controller = await AppController.open(
+      directory: directory.path,
+      demo: false,
+      vault: vault,
+      now: now.add(const Duration(minutes: 21)),
+    );
+    await controller.restoreExcludedBank('item-old');
+    expect(controller.entries.map((e) => e.id).toSet(), originalIds);
+    expect(controller.netWorth.netMinor, -1995000);
+    expect(controller.report.expenseMinor, 2500);
+    expect(vault.values, secretsBefore);
+    final bytes = await File(path).readAsBytes();
+    expect(
+      utf8.decode(bytes.take(16).toList(), allowMalformed: true),
+      isNot(startsWith('SQLite format 3')),
+    );
+  });
+
+  test(
+    'duplicate preview is rejected before imported balances or history change',
+    () async {
+      await link('item-old');
+      final entries = controller.entries.map((e) => e.id).toSet();
+      final calls = backend.syncRequests.length;
+      backend.nextId = 'item-duplicate';
+      backend.previewDuplicates['item-duplicate'] = ['item-old'];
+      await controller.beginBankLink();
+      final preview = (await controller.completeBankLink())!;
+      await expectLater(
+        controller.confirmBankConnection(
+          preview.accounts.map((a) => a.accountKey).toSet(),
+        ),
+        throwsA(
+          isA<BankConnectionException>().having(
+            (e) => e.code,
+            'code',
+            'DUPLICATE_REVIEW_REQUIRED',
+          ),
+        ),
+      );
+      expect(backend.syncRequests.length, calls);
+      expect(controller.entries.map((e) => e.id).toSet(), entries);
+      expect(controller.accounts, hasLength(2));
+      expect(controller.netWorth.netMinor, -997500);
+      expect(controller.bankConnections.single.connectionId, 'item-old');
+    },
+  );
+
+  test(
+    'loan-only HTTP updates accept a null cursor and survive app updates',
+    () async {
+      backend.loanOnly = true;
+      await link('loan-item');
+      expect(controller.accounts.single.kind, AccountKind.liability);
+      expect(controller.accounts.single.balanceMinor, -1000000);
+      expect(controller.netWorth.debtsMinor, 1000000);
+      expect(controller.netWorth.netMinor, -1000000);
+      expect(controller.entries, isEmpty);
+      expect(controller.bankConnections.single.cursor, isNull);
+      final secrets = Map<String, String>.of(vault.values);
+      await reopen();
+      backend.loanBalance = -990000;
+      await controller.syncBanks();
+      expect(controller.bankSyncError, isNull);
+      expect(controller.netWorth.debtsMinor, 990000);
+      expect(controller.bankConnections.single.cursor, isNull);
+      expect(backend.syncRequests.last['cursor'], isNull);
+      expect(vault.values, secrets);
+      expect(controller.entries, isEmpty);
+    },
+  );
+
+  test('balance-only HTTP response cannot advance cursor or overwrite balance on failure', () async {
+    backend.loanOnly = true;
+    await link('loan-item');
+    await reopen();
+    backend.loanBalance = -1;
+    backend.invalidBalanceCursor = true;
+    await controller.syncBanks();
+    expect(controller.bankSyncError, isNotNull);
+    expect(controller.netWorth.debtsMinor, 1000000);
+    expect(controller.bankConnections.single.cursor, isNull);
+    expect(controller.entries, isEmpty);
+  });
+  test('replacement recovers an invalid older link without first importing duplicates', () async {
+    await link('item-old');
+    final oldAccounts = controller.accounts.map((a) => a.id).toSet();
+    final keys = Map.fromEntries(
+      vault.values.entries.where((e) => e.key.startsWith('cashflow.database.')),
+    );
+    backend.invalidId = 'item-old';
+    backend.nextId = 'item-new';
+    backend.previewDuplicates['item-new'] = ['item-old'];
+    await controller.beginBankLink();
+    await controller.completeBankLink();
+    final reviews = await controller.reviewBankConnections();
+    expect(
+      reviews.singleWhere((r) => r.id == 'item-old').duplicateConnectionIds,
+      contains('item-new'),
+    );
+    final preview = await controller.previewBankReplacement(
+      'item-old',
+      'item-new',
+    );
+    expect(controller.accounts.map((a) => a.id).toSet(), oldAccounts);
+    expect(controller.report.expenseMinor, 1250);
+    await controller.replaceBankConnection(
+      'item-old',
+      preview,
+      preview.accounts.map((a) => a.accountKey).toSet(),
+    );
+    expect(controller.bankSyncError, isNull);
+    expect(controller.bankConnections.single.connectionId, 'item-new');
+    expect(controller.bankConnections.single.cursor, 'cursor-item-new');
+    expect(
+      controller.accounts.map((a) => a.id).toSet().intersection(oldAccounts),
+      isEmpty,
+    );
+    expect(controller.netWorth.netMinor, -997500);
+    expect(controller.entries, hasLength(1));
+    expect(controller.report.expenseMinor, 1250);
+    expect(controller.hasPendingBankConnection, false);
+    final newIds = controller.entries.map((e) => e.id).toSet();
+    await reopen();
+    expect(controller.entries.map((e) => e.id).toSet(), newIds);
+    expect(controller.hasPendingBankConnection, false);
+    expect(
+      Map.fromEntries(
+        vault.values.entries.where(
+          (e) => e.key.startsWith('cashflow.database.'),
+        ),
+      ),
+      keys,
+    );
+    final old = (await controller.reviewBankConnections()).singleWhere(
+      (r) => r.id == 'item-old',
+    );
+    expect(old.excluded, true);
+    expect(old.enabled, false);
+    expect(old.savedAccounts.fold<int>(0, (n, a) => n + a.transactionCount), 1);
+  });
+
+  test('failed replacement leaves old balance history cursor and pending authorization intact', () async {
+    await link('item-old');
+    final oldAccounts = controller.accounts.map((a) => a.id).toSet();
+    final oldEntries = controller.entries.map((e) => e.id).toSet();
+    backend.invalidId = 'item-old';
+    backend.nextId = 'item-new';
+    backend.previewDuplicates['item-new'] = ['item-old'];
+    await controller.beginBankLink();
+    await controller.completeBankLink();
+    await controller.reviewBankConnections();
+    final preview = await controller.previewBankReplacement(
+      'item-old',
+      'item-new',
+    );
+    final secrets = Map<String, String>.of(vault.values);
+    backend.failedSyncIds.add('item-new');
+    await expectLater(
+      controller.replaceBankConnection(
+        'item-old',
+        preview,
+        preview.accounts.map((a) => a.accountKey).toSet(),
+      ),
+      throwsA(isA<BankConnectionException>()),
+    );
+    expect(controller.accounts.map((a) => a.id).toSet(), oldAccounts);
+    expect(controller.entries.map((e) => e.id).toSet(), oldEntries);
+    expect(controller.netWorth.netMinor, -997500);
+    expect(controller.bankConnections.single.connectionId, 'item-old');
+    expect(controller.bankConnections.single.cursor, 'cursor-item-old');
+    expect(controller.hasPendingBankConnection, true);
+    expect(vault.values, secrets);
+    // A successful retry can use the already-authorized account selection.
+    backend.failedSyncIds.clear();
+    await controller.replaceBankConnection(
+      'item-old',
+      preview,
+      preview.accounts.map((a) => a.accountKey).toSet(),
+    );
+    expect(controller.bankSyncError, isNull);
+    expect(controller.bankConnections.single.connectionId, 'item-new');
+    expect(controller.hasPendingBankConnection, false);
+    expect(controller.report.expenseMinor, 1250);
+  });
+}

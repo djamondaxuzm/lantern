@@ -22,6 +22,7 @@ class BankConnectionPanel extends StatelessWidget {
     required this.onCancelPending,
     required this.onUsePersonal,
     this.onReconnect,
+    this.onManage,
     this.backendAddress,
     this.managedLocally = false,
     this.environment,
@@ -44,7 +45,7 @@ class BankConnectionPanel extends StatelessWidget {
   final String? backendAddress, error;
   final String? environment;
   final List<String> warnings;
-  final VoidCallback? onReconnect;
+  final VoidCallback? onReconnect, onManage;
   final VoidCallback onConfigure,
       onBegin,
       onComplete,
@@ -176,7 +177,7 @@ class BankConnectionPanel extends StatelessWidget {
                     if (!pendingConnection && onReconnect != null)
                       OutlinedButton(
                         onPressed: unavailable ? null : onReconnect,
-                        child: const Text('Repair bank access'),
+                        child: const Text('Repair access / add accounts'),
                       ),
                     FilledButton.icon(
                       onPressed: unavailable ? null : onSync,
@@ -245,6 +246,12 @@ class BankConnectionPanel extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 8),
+              if (onManage != null)
+                OutlinedButton.icon(
+                  onPressed: unavailable ? null : onManage,
+                  icon: const Icon(Icons.account_balance_outlined, size: 18),
+                  label: const Text('Manage bank connections'),
+                ),
               TextButton(
                 onPressed: unavailable ? null : onConfigure,
                 child: const Text(

@@ -9,7 +9,7 @@ The current Windows build is a **portable ZIP for x64 Windows**, not an MSI/setu
 1. Download a built **Lantern Windows ZIP** from the public repository's [Releases page](https://github.com/djamondaxuzm/lantern/releases), if a preview is listed, or obtain the package from the project owner. Choose the `Lantern-…-Windows-….zip` asset; GitHub's **Source code** ZIP contains the project files, not the runnable app.
 2. In File Explorer, right-click the ZIP and choose **Extract All**. Choose a normal writable folder, such as a `Lantern` folder inside your user profile.
 3. Open the extracted folder containing **`Lantern.exe`** and launch it. Do not launch from inside the ZIP or move the executable by itself.
-4. Keep the adjacent DLL files and **`data`** folder together. The packaged runtime is included; an individual missing DLL should be recovered by extracting the complete package again.
+4. Keep the adjacent DLL files and **`data`**, **`backend`**, and **`runtime`** folders together. The packaged runtime is included; an individual missing DLL should be recovered by extracting the complete package again.
 5. Explore the sample data, or open **Settings → Use my own data** to begin a separate personal workspace. See [first use](USER_GUIDE.md#choose-your-workspace).
 
 You can create a shortcut to `Lantern.exe` after choosing its permanent folder. This preview is not signed for distribution, so Windows may show an unfamiliar-publisher warning. Confirm that the package came from the project owner; do not disable Windows security to install it.
@@ -35,6 +35,12 @@ For a movable copy of your records, create a passphrase-protected **`.lantern-ba
 3. Extract the new ZIP into a **new folder** and launch its `Lantern.exe` using the same Windows user account.
 4. Confirm the personal workspace and balances. Compatible databases are upgraded when opened; unsupported or unreadable databases produce an error rather than being reset.
 5. Update your shortcut. Keep the prior package and pre-update backup until the new copy works as expected.
+
+The new app reuses the existing encrypted records, bank authorization tokens, account selections, and sync history from your Windows profile. These are separate from the extracted application folder. **Do not disconnect your banks, clear app data, or restore a backup simply to update Lantern.** The connector restarts with the app and should not require bank sign-in merely because its version or installation folder changed.
+
+Closing Lantern briefly pauses bank refreshes; it does not revoke authorization. If an older copy is still finishing a bank update, let it close before opening the new copy. If the new copy reports that the connector is busy, close any other Lantern copies and retry its saved connector setup. Keep existing files if an error persists rather than resetting credentials. A bank or Plaid can still request fresh authorization independently of an app update.
+
+The fixed Windows profile directory contains the protected credential store and, under `data\bank-connector`, the encrypted bank-token vault. Encrypted portable backups intentionally exclude bank credentials: use them for recovery of financial records, not as the normal update method.
 
 Do not run an older app against an upgraded database. An older version may not understand the newer schema. Restoring a backup also requires a compatible app version; do not delete database or key files to force a downgrade.
 

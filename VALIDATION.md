@@ -4,6 +4,56 @@ Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements be
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
 
+## 0.5.0 bank recovery, spending and lantern checks — December 6, 2026
+
+The final WSL official Dart/Flutter MCP run passed **284 tests, zero failures,
+five platform-specific skips**, with clean analysis of lib/test. Native Windows
+focused MCP checks passed **15 tests, zero failures or skips**. The complete
+backend suite using the bundled Windows Node 24.23.0 passed **69 tests**.
+
+The separate Windows release probe passed **1/1**: actual DPAPI round-trip,
+stable original vault location and lock, SQLCipher, schema-v8 reopening,
+exact 8,766-cent balance, bundled Microsoft runtimes, no loaded vanilla SQLite,
+and synthetic-fixture cleanup.
+
+New regression coverage includes:
+- $25 savings plus $10,000 debt = -$9,975 net worth; lender credits retain their sign.
+- Loan-only balance refresh with null cursor, transaction-download failure after
+  partial pages, preserved pending history, stale cursor rejection and safe retries.
+- Duplicate identity false positives, saved-public-token retries, metadata-save
+  rollback, per-bank failures, and no automatic heuristic account merging.
+- Atomic explicit replacement of a broken connection by an already-authorized
+  duplicate; late import failure rolls back selection, balances and exclusion.
+- Reversible duplicate exclusion from accounts, reports, goals and historical
+  chart values; raw transactions and per-account observations remain available.
+- Schema6-to8 migration, reserved-object rollback, custom-object preservation,
+  encrypted backups and narrow review of uncertain legacy loan proceeds.
+- 3-/6-month boundaries, short months, leap years, DST, graph bucket alignment,
+  category refunds, monthly spending progress, split allocations, and protected
+  manual/rule categories.
+- Storm-lantern drag bounds, controls, reduced motion, hidden/background pause,
+  and disposal; previews inspected at 390 and 1280 pixels.
+- The complete run reproduced an autocomplete overlay blocking Save; suggestions
+  now avoid the dialog footer, with an explicit one-click-save regression.
+
+Windows backend tests include live-writer exclusion, process-crash lock recovery,
+simultaneous recovery attempts, tampered/wrong-key/legacy lock refusal, and
+encrypted connection/session persistence between separate installation folders.
+All bank fixtures use fake providers; no personal database or real credentials
+were used.
+
+Evidence in outputs/validation: dart-mcp-wsl-v05-final.json,
+dart-mcp-windows-focused-v05.json, dart-mcp-packaging-v05.json,
+portable-runtime-probe-v05.json, backend-windows-v05.log, and consumer-package-v05.json.
+Individual feature receipts and 390/1280 previews are retained alongside these.
+
+Limits: live Monterey/provider loan coverage still requires user authorization;
+no mobile native build or app-store submission was performed. Replacing a
+connection in Manage requires a new Item already authorized at the connector.
+Old unique history is retained but excluded, not guessed into the replacement.
+Legacy empty credential locks are never automatically assumed stale.
+This is a Windows preview; test results are not a guarantee of defect-free software.
+
 ## 0.4.0 local connector checks — December 6, 2026
 
 WSL Ubuntu, Flutter 3.50.2 / Dart 3.14.2, Node 24.23.0. The complete official

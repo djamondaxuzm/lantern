@@ -8,6 +8,7 @@ import '../app_controller.dart';
 import '../domain/bank_connection_preview.dart';
 import '../domain/models.dart';
 import 'bank_connection_panel.dart';
+import 'bank_connections_dialog.dart';
 import 'local_bank_setup_dialog.dart';
 import 'ui_components.dart';
 
@@ -54,7 +55,130 @@ Future<void> beginBankConnection(
   BuildContext context,
   AppController controller,
 ) async {
+  if (controller.bankConnections.isNotEmpty) {
+    final addDifferent = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Connect a different bank?'),
+        content: const Text(
+          'For another account at a bank already linked, use Repair access / add accounts. Starting a second connection for the same accounts can interrupt the original authorization.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Manage existing banks'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Connect a different bank'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || addDifferent == null) return;
+    if (!addDifferent) {
+      await showBankConnectionsDialog(context, controller);
+      return;
+    }
+  }
   await _openAuthorization(context, controller, controller.beginBankLink);
+}
+
+Future<void> showBankConnectionsDialog(
+  BuildContext context,
+  AppController controller,
+) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => BankConnectionsDialog(
+      load: controller.reviewBankConnections,
+      excludeDuplicate: controller.excludeDuplicateBank,
+      restore: controller.restoreExcludedBank,
+      replace: (previousId, replacementId) async {
+        final workspace = controller.databasePath;
+        try {
+          final preview = await controller.previewBankReplacement(
+            previousId,
+            replacementId,
+          );
+          if (!context.mounted || controller.databasePath != workspace) return;
+          await showDialog<void>(
+            context: context,
+            builder: (_) => BankAccountPicker(
+              preview: preview,
+              replacingConnection: true,
+              onConfirm: (keys, kinds) => controller.replaceBankConnection(
+                previousId,
+                preview,
+                keys,
+                accountKinds: kinds,
+              ),
+              errorMessage: () => controller.bankSyncError,
+              isSandbox: controller.bankEnvironment == 'sandbox',
+              wasConnectionSaved: () =>
+                  controller.bankConnections.any(
+                    (connection) => connection.connectionId == replacementId,
+                  ) &&
+                  !controller.bankConnections.any(
+                    (connection) => connection.connectionId == previousId,
+                  ),
+            ),
+          );
+        } catch (_) {
+          if (context.mounted)
+            _notice(
+              context,
+              controller.bankSyncError ?? 'Could not prepare the replacement. The saved connection is unchanged.',
+            );
+        }
+      },
+      repair: (id) async {
+        if (!context.mounted) return;
+        if (controller.hasPendingBankConnection) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Use this existing connection?'),
+              content: const Text(
+                'Cancel the unfinished setup before repairing this bank. Its saved records and bank authorization will be kept.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Back'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Cancel setup and continue'),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true || !context.mounted) return;
+          try {
+            await controller.cancelBankConnection();
+          } catch (_) {
+            if (context.mounted)
+              _notice(
+                context,
+                controller.bankSyncError ?? 'Could not cancel setup.',
+              );
+            return;
+          }
+        }
+        if (context.mounted)
+          await _openAuthorization(
+            context,
+            controller,
+            () => controller.beginBankReconnect(id),
+          );
+      },
+    ),
+  );
 }
 
 Future<void> _openAuthorization(
@@ -127,7 +251,7 @@ Future<void> showBankReconnectDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
-        title: const Text('Repair bank access'),
+        title: const Text('Repair access or add accounts'),
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
@@ -136,7 +260,7 @@ Future<void> showBankReconnectDialog(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Use this when an existing bank asks you to sign in again. It updates the existing connection instead of creating a duplicate bank connection.',
+                  'Use this to repair sign-in or share additional accounts, including loans, at a bank you already connected. It keeps the existing bank connection.',
                   style: TextStyle(color: muted, height: 1.6),
                 ),
                 const SizedBox(height: 20),
@@ -734,12 +858,14 @@ class BankAccountPicker extends StatefulWidget {
     required this.errorMessage,
     this.isSandbox = false,
     this.wasConnectionSaved,
+    this.replacingConnection = false,
   });
   final BankConnectionPreview preview;
   final Future<void> Function(Set<String>, Map<String, AccountKind>) onConfirm;
   final String? Function() errorMessage;
   final bool isSandbox;
   final bool Function()? wasConnectionSaved;
+  final bool replacingConnection;
   @override
   State<BankAccountPicker> createState() => _BankAccountPickerState();
 }
@@ -793,7 +919,11 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: AlertDialog(
-      title: const Text('Choose accounts to import'),
+      title: Text(
+        widget.replacingConnection
+            ? 'Choose replacement accounts'
+            : 'Choose accounts to import',
+      ),
       content: SizedBox(
         width: 500,
         child: SingleChildScrollView(
@@ -814,6 +944,12 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
                   style: TextStyle(color: muted, height: 1.6, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
+                if (widget.replacingConnection) ...[
+                  const BankAlert(
+                    message: 'Importing these accounts will replace the old connection in totals and reports. Its unique history stays saved but excluded, and is not merged. Nothing switches if the new import fails.',
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 if (widget.preview.accounts.isEmpty)
                   const Text(
                     'No accounts are available yet. Complete the bank’s authorization or try again later.',
@@ -873,6 +1009,17 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
                                 fontSize: 12,
                               ),
                             ),
+                            if (!account.supportsTransactions) ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Balance only: included in debt and net worth. No loan transaction history is imported.',
+                                style: TextStyle(
+                                  color: muted,
+                                  fontSize: 12,
+                                  height: 1.5,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             DropdownButtonFormField<AccountKind>(
                               key: ValueKey('bank-kind-${account.accountKey}'),
@@ -888,6 +1035,7 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
                                         AccountKind.savings,
                                         AccountKind.creditCard,
                                         AccountKind.cash,
+                                        AccountKind.liability,
                                       ]
                                       .map(
                                         (kind) => DropdownMenuItem(
@@ -943,6 +1091,8 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
           child: Text(
             _busy
                 ? 'Importing…'
+                : widget.replacingConnection
+                ? 'Import and replace connection'
                 : 'Import ${_selected.length} ${_selected.length == 1 ? 'account' : 'accounts'}',
           ),
         ),
