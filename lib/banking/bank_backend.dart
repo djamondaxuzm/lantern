@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import '../domain/bank_connection_diagnostics.dart';
 import '../domain/bank_connection_preview.dart';
 import '../domain/bank_connection_review.dart';
 import '../domain/bank_models.dart';
@@ -14,6 +15,16 @@ class BankConnectionException implements Exception {
   final String code;
   @override
   String toString() => message;
+}
+
+/// Acknowledges only the requested Item; IDs are recovery metadata, not tokens.
+class BankDisconnectResult {
+  const BankDisconnectResult({
+    required this.connectionId,
+    this.removedSessionIds = const [],
+  });
+  final String connectionId;
+  final List<String> removedSessionIds;
 }
 
 class BankLinkSession {
@@ -320,6 +331,7 @@ class BankBackend {
       return BankConnectionReview(
         id: id,
         institution: _text(row['institution'], 100),
+        authorizationPresent: true,
         accounts: _accounts(row, DateTime.now()),
         duplicateConnectionIds: _duplicateIds(row),
         error: row['error'] == null ? null : _text(row['error'], 500),
@@ -327,14 +339,54 @@ class BankBackend {
     }).toList();
   }
 
+  Future<BankConnectionDiagnostics> diagnose(String connectionId) async {
+    _text(connectionId, 256);
+    final value = await _request(
+      'GET',
+      '/v1/connections/${Uri.encodeComponent(connectionId)}/diagnostics',
+    );
+    try {
+      return BankConnectionDiagnostics.fromJson(
+        value,
+        expectedConnectionId: connectionId,
+        forbiddenValues: [_pairingKey],
+      );
+    } on FormatException {
+      throw const BankConnectionException(
+        'The connector returned invalid bank diagnostics. Update Lantern and its service together, then try again.',
+        code: 'BACKEND_INVALID_RESPONSE',
+      );
+    }
+  }
+
   Future<void> cancelLink(String sessionId) async {
     await _request('DELETE', '/v1/link/${Uri.encodeComponent(sessionId)}');
   }
 
-  Future<void> disconnect(String connectionId) async {
-    await _request(
+  Future<BankDisconnectResult> disconnect(String connectionId) async {
+    _text(connectionId, 256);
+    final result = await _request(
       'DELETE',
       '/v1/connections/${Uri.encodeComponent(connectionId)}',
+    );
+    final removedSessions = result['removedSessionIds'] ?? const [];
+    if (result['disconnected'] != true ||
+        (result['connectionId'] != null &&
+            result['connectionId'] != connectionId) ||
+        removedSessions is! List ||
+        removedSessions.length > 10000) {
+      throw const BankConnectionException(
+        'The connector did not confirm removal of the selected bank. Refresh its status and retry.',
+        code: 'DISCONNECT_NOT_CONFIRMED',
+      );
+    }
+    final sessions = removedSessions
+        .map((id) => _text(id, 256))
+        .toSet()
+        .toList();
+    return BankDisconnectResult(
+      connectionId: connectionId,
+      removedSessionIds: List.unmodifiable(sessions),
     );
   }
 

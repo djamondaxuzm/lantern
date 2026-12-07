@@ -46,8 +46,10 @@ extension FinanceBankRecovery on FinanceRepository {
     'accountKinds': accountKinds,
   });
 
-  Future<void> restoreExcludedBankConnection(String id) =>
-      _request('bankRestoreExcluded', {'id': id});
+  Future<void> restoreExcludedBankConnection(
+    String id, {
+    bool resumeSync = true,
+  }) => _request('bankRestoreExcluded', {'id': id, 'resumeSync': resumeSync});
 }
 
 extension _BankRecoveryOperations on _Database {
@@ -84,14 +86,20 @@ extension _BankRecoveryOperations on _Database {
   List<BankStoredConnection> _storedBankConnections() {
     return _bankStates().map((state) {
       final saved = db.select(
-        '''SELECT a.id,a.name,b.reported_balance_minor,
+        '''SELECT a.id,a.name,a.institution,b.reported_balance_minor,
         (SELECT COUNT(*) FROM bank_transactions t WHERE t.account_id=a.id) AS transaction_count
         FROM bank_accounts b JOIN accounts a ON a.id=b.account_id
         WHERE b.connection_id=? ORDER BY a.name COLLATE NOCASE,a.id''',
         [state.connectionId],
       );
+      final institutions = saved
+          .map((row) => (row['institution'] as String).trim())
+          .where((name) => name.isNotEmpty);
       return BankStoredConnection(
         id: state.connectionId,
+        institution: institutions.isEmpty
+            ? 'Saved bank connection'
+            : institutions.first,
         enabled: state.enabled,
         excluded: _bankExcluded(state.connectionId),
         lastSuccessAt: state.lastSuccessAt,
@@ -197,14 +205,15 @@ extension _BankRecoveryOperations on _Database {
     return result;
   });
 
-  Null _restoreExcludedBank(String id) => _atomic(() {
+  Null _restoreExcludedBank(String id, {bool resumeSync = true}) => _atomic(() {
     _providerId(id, 'Bank connection');
+    if (!_bankExcluded(id)) return null;
     db.execute('DELETE FROM bank_connection_exclusions WHERE connection_id=?', [
       id,
     ]);
     final state = _bankState(id);
     db.execute('UPDATE bank_connections SET enabled=? WHERE id=?', [
-      state.selectedAccountKeys.isEmpty ? 0 : 1,
+      resumeSync && state.selectedAccountKeys.isNotEmpty ? 1 : 0,
       id,
     ]);
     return null;

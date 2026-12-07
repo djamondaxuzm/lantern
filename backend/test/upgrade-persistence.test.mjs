@@ -10,7 +10,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {CredentialVault} from '../vault.mjs';
 
 const backendSource = fileURLToPath(new URL('../', import.meta.url));
-const backendFiles = ['managed-server.mjs', 'service.mjs', 'connection-identity.mjs', 'plaid.mjs', 'vault.mjs', 'vault-lock.mjs'];
+const backendFiles = ['managed-server.mjs', 'service.mjs', 'connection-identity.mjs', 'connection-diagnostics.mjs', 'plaid.mjs', 'vault.mjs', 'vault-lock.mjs'];
 const pairingKey = Buffer.alloc(32, 17).toString('base64url');
 const vaultKey = Buffer.alloc(32, 18);
 

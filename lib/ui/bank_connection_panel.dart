@@ -3,6 +3,18 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/models.dart';
 import 'ui_components.dart';
 
+/// A link available for individual management, without account credentials.
+class BankConnectionPanelEntry {
+  const BankConnectionPanelEntry({
+    required this.id,
+    required this.name,
+    this.detail,
+  });
+
+  final String id, name;
+  final String? detail;
+}
+
 /// Displays connection state without accepting any credentials.
 class BankConnectionPanel extends StatelessWidget {
   const BankConnectionPanel({
@@ -23,6 +35,8 @@ class BankConnectionPanel extends StatelessWidget {
     required this.onUsePersonal,
     this.onReconnect,
     this.onManage,
+    this.connections = const [],
+    this.onDisconnectBank,
     this.backendAddress,
     this.managedLocally = false,
     this.environment,
@@ -45,6 +59,8 @@ class BankConnectionPanel extends StatelessWidget {
   final String? backendAddress, error;
   final String? environment;
   final List<String> warnings;
+  final List<BankConnectionPanelEntry> connections;
+  final ValueChanged<String>? onDisconnectBank;
   final VoidCallback? onReconnect, onManage;
   final VoidCallback onConfigure,
       onBegin,
@@ -53,6 +69,18 @@ class BankConnectionPanel extends StatelessWidget {
       onDisconnect,
       onCancelPending,
       onUsePersonal;
+
+  String _connectionLabel(BankConnectionPanelEntry connection) {
+    final name = connection.name.trim().isEmpty
+        ? 'Bank connection'
+        : connection.name.trim();
+    final matching = connections
+        .where((item) => item.name.trim() == connection.name.trim())
+        .toList();
+    return matching.length < 2
+        ? name
+        : '$name · Connection ${matching.indexWhere((item) => item.id == connection.id) + 1}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -152,6 +180,53 @@ class BankConnectionPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
+              ],
+              if (connections.isNotEmpty && onDisconnectBank != null) ...[
+                const Text(
+                  'Your bank links',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                for (final connection in connections)
+                  Padding(
+                    key: ValueKey('quick-bank-${connection.id}'),
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.account_balance_outlined, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_connectionLabel(connection)),
+                              if (connection.detail?.isNotEmpty == true)
+                                Text(
+                                  connection.detail!,
+                                  style: const TextStyle(
+                                    color: muted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton.icon(
+                          key: ValueKey(
+                            'quick-disconnect-bank-${connection.id}',
+                          ),
+                          onPressed: unavailable
+                              ? null
+                              : () => onDisconnectBank!(connection.id),
+                          icon: const Icon(Icons.link_off, size: 16),
+                          label: const Text('Disconnect'),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 8),
               ],
               if (linked) ...[
                 Text(

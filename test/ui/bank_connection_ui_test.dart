@@ -12,6 +12,159 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadPreviewFonts);
 
+  for (final size in [const Size(390, 844), const Size(1280, 900)]) {
+    testWidgets(
+      'quick bank panel offers individual disconnect and disables it while busy at ${size.width}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final calls = <String>[];
+        var allCalls = 0;
+        Widget panel({bool busy = false, bool syncing = false}) => MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: BankConnectionPanel(
+                isDemo: false,
+                encrypted: true,
+                configured: true,
+                linked: true,
+                pendingConnection: false,
+                syncing: syncing,
+                busy: busy,
+                now: DateTime(2026, 12, 7),
+                connections: const [
+                  BankConnectionPanelEntry(
+                    id: 'bank-a',
+                    name: 'A very long example credit union',
+                    detail: 'Household savings',
+                  ),
+                  BankConnectionPanelEntry(
+                    id: 'bank-b',
+                    name: 'A very long example credit union',
+                    detail: 'Loan and checking',
+                  ),
+                ],
+                onDisconnectBank: calls.add,
+                onConfigure: () {},
+                onBegin: () {},
+                onComplete: () {},
+                onSync: () {},
+                onDisconnect: () => allCalls++,
+                onCancelPending: () {},
+                onUsePersonal: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpWidget(panel());
+        await tester.pumpAndSettle();
+        final selected = find.byKey(
+          const ValueKey('quick-disconnect-bank-bank-b'),
+        );
+        await tester.ensureVisible(selected);
+        expect(
+          find.text('A very long example credit union · Connection 2'),
+          findsOneWidget,
+        );
+        await tester.tap(selected);
+        await tester.pump();
+        expect(calls, ['bank-b']);
+        expect(allCalls, 0);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(panel(busy: true));
+        await tester.pump();
+        expect(tester.widget<TextButton>(selected).onPressed, isNull);
+        await tester.pumpWidget(panel(syncing: true));
+        await tester.pump();
+        expect(tester.widget<TextButton>(selected).onPressed, isNull);
+        expect(calls, ['bank-b']);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'existing bank selection stays open before save and closes only after saved selection sync fails',
+    (tester) async {
+      var pendingSelection = true;
+      var attempts = 0;
+      var safeError = 'Connection verification failed. Try again.';
+      const existingSavedConnection = 'existing-bank';
+      final preview = BankConnectionPreview(
+        connectionId: existingSavedConnection,
+        accounts: [
+          BankAccountSnapshot(
+            id: 'newly-shared-loan',
+            name: 'Auto loan',
+            institution: 'Example bank',
+            currency: 'USD',
+            kind: AccountKind.liability,
+            balanceMinor: -1000000,
+            balanceAt: DateTime(2026, 12, 7),
+            transactions: const [],
+            supportsTransactions: false,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => BankAccountPicker(
+                    preview: preview,
+                    onConfirm: (_, _) async {
+                      attempts++;
+                      if (attempts == 1)
+                        throw StateError(
+                          'synthetic verification failure before save',
+                        );
+                      pendingSelection = false;
+                      safeError = 'Your selection was saved. Refresh banks to finish the import.';
+                      throw StateError('synthetic sync failure after save');
+                    },
+                    errorMessage: () => safeError,
+                    wasConnectionSaved: () =>
+                        !pendingSelection &&
+                        preview.connectionId == existingSavedConnection,
+                  ),
+                ),
+                child: const Text('Choose shared accounts'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Choose shared accounts'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-bank-accounts')));
+      await tester.pumpAndSettle();
+      expect(attempts, 1);
+      expect(find.byType(BankAccountPicker), findsOneWidget);
+      expect(
+        find.text('Connection verification failed. Try again.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('synthetic verification'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('confirm-bank-accounts')));
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      expect(find.byType(BankAccountPicker), findsNothing);
+      expect(
+        find.text(
+          'Your selection was saved. Refresh banks to finish the import.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('saved account selection closes picker after first sync failure', (
     tester,
   ) async {

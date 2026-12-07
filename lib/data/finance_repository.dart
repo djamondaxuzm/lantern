@@ -723,7 +723,10 @@ class _Database {
     'bankStoredConnections' => _storedBankConnections(),
     'bankExcludeDuplicate' => _excludeDuplicateBank(args),
     'bankReplaceConnection' => _replaceBankConnection(args),
-    'bankRestoreExcluded' => _restoreExcludedBank(args['id'] as String),
+    'bankRestoreExcluded' => _restoreExcludedBank(
+      args['id'] as String,
+      resumeSync: args['resumeSync'] as bool? ?? true,
+    ),
     'bankSelection' => _saveBankSelection(args),
     'bankAttempt' => _bankAttempt(
       args['connectionId'] as String,

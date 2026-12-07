@@ -17,6 +17,10 @@ class _RecoveryBackend {
   late HttpServer server;
   final ids = <String>{};
   final failedSyncIds = <String>{};
+  final failedDisconnectIds = <String>{};
+  final disconnectRequests = <String>[];
+  int linkStarts = 0;
+  bool hideLoan = false, wrongDisconnectAck = false;
   final syncRequests = <Map<String, dynamic>>[];
   final previewDuplicates = <String, List<String>>{};
   String nextId = 'item-old';
@@ -52,18 +56,19 @@ class _RecoveryBackend {
             : [],
         'removedTransactionIds': [],
       },
-    {
-      'id': 'loan',
-      'name': 'Member loan',
-      'institution': 'Synthetic Credit Union',
-      'currency': 'USD',
-      'kind': 'liability',
-      'balanceMinor': loanBalance,
-      'supportsTransactions': false,
-      'transactionsComplete': false,
-      'transactions': [],
-      'removedTransactionIds': [],
-    },
+    if (!hideLoan)
+      {
+        'id': 'loan',
+        'name': 'Member loan',
+        'institution': 'Synthetic Credit Union',
+        'currency': 'USD',
+        'kind': 'liability',
+        'balanceMinor': loanBalance,
+        'supportsTransactions': false,
+        'transactionsComplete': false,
+        'transactions': [],
+        'removedTransactionIds': [],
+      },
   ];
 
   Map<String, Object?> preview(String id) => {
@@ -122,6 +127,7 @@ class _RecoveryBackend {
           ],
         };
       } else if (path == '/v1/link') {
+        linkStarts++;
         if (body['reconnectId'] is String)
           nextId = body['reconnectId'] as String;
         response = {
@@ -135,6 +141,26 @@ class _RecoveryBackend {
         } else {
           ids.add(id);
           response = preview(id);
+        }
+      } else if (request.method == 'DELETE' &&
+          path.startsWith('/v1/connections/')) {
+        final id = path.split('/')[3];
+        disconnectRequests.add(id);
+        if (failedDisconnectIds.contains(id)) {
+          request.response.statusCode = 502;
+          response = {
+            'error': {
+              'code': 'PROVIDER_UNAVAILABLE',
+              'message': 'Synthetic provider could not confirm removal.',
+            },
+          };
+        } else {
+          ids.remove(id);
+          response = {
+            'disconnected': true,
+            'connectionId': wrongDisconnectAck ? 'wrong-bank' : id,
+            'removedSessionIds': ['session-' + id],
+          };
         }
       } else if (path.startsWith('/v1/connections/') &&
           path.endsWith('/accounts')) {
@@ -474,4 +500,166 @@ void main() {
     expect(controller.hasPendingBankConnection, false);
     expect(controller.report.expenseMinor, 1250);
   });
+  test('disconnect one bank preserves every saved record and other bank sync across reopen', () async {
+    await link('bank-a');
+    await link('bank-b');
+    final entries = controller.entries.map((e) => e.id).toSet();
+    final accounts = controller.accounts.map((a) => a.id).toSet();
+    final keys = Map.of(vault.values);
+    await controller.disconnectBankConnection('bank-a');
+    expect(backend.disconnectRequests, ['bank-a']);
+    expect(backend.ids, {'bank-b'});
+    expect(controller.authorizedBankConnections.keys, ['bank-b']);
+    expect(controller.bankConnections.single.connectionId, 'bank-b');
+    expect(controller.accounts.map((a) => a.id).toSet(), accounts);
+    expect(controller.entries.map((e) => e.id).toSet(), entries);
+    expect(controller.netWorth.netMinor, -1995000);
+    expect(vault.values, keys);
+    await reopen();
+    final review = await controller.reviewBankConnections();
+    final removed = review.singleWhere((r) => r.id == 'bank-a');
+    expect(removed.enabled, false);
+    expect(removed.authorizationPresent, false);
+    expect(removed.institution, 'Synthetic Credit Union');
+    expect(removed.savedAccounts, hasLength(2));
+    backend.syncRequests.clear();
+    await controller.syncBanks(force: true);
+    expect(backend.syncRequests.map((r) => r['connectionId']), ['bank-b']);
+    expect(controller.entries.map((e) => e.id).toSet(), entries);
+  });
+
+  test('failed removal pauses only selected bank and keeps access available for retry', () async {
+    await link('bank-a');
+    await link('bank-b');
+    backend.failedDisconnectIds.add('bank-a');
+    await expectLater(
+      controller.disconnectBankConnection('bank-a'),
+      throwsA(isA<BankConnectionException>()),
+    );
+    expect(controller.bankConnections.single.connectionId, 'bank-b');
+    expect(controller.authorizedBankConnections.keys.toSet(), {
+      'bank-a',
+      'bank-b',
+    });
+    expect(
+      controller.bankSyncError,
+      contains('Updates for this bank are paused'),
+    );
+    expect(controller.accounts, hasLength(4));
+    expect(controller.netWorth.netMinor, -1995000);
+    backend.failedDisconnectIds.clear();
+    await controller.disconnectBankConnection('bank-a');
+    expect(backend.disconnectRequests, ['bank-a', 'bank-a']);
+    expect(backend.ids, {'bank-b'});
+    expect(controller.bankSyncError, isNull);
+  });
+
+  test(
+    'individual disconnect never cancels another unfinished bank authorization',
+    () async {
+      await link('bank-a');
+      await link('bank-b');
+      backend.nextId = 'bank-c';
+      await controller.beginBankLink();
+      final settings = Map.of(vault.values);
+      await controller.disconnectBankConnection('bank-a');
+      expect(controller.hasPendingBankConnection, true);
+      expect(vault.values, settings);
+      final preview = (await controller.completeBankLink())!;
+      expect(preview.connectionId, 'bank-c');
+      await controller.confirmBankConnection(
+        preview.accounts.map((a) => a.accountKey).toSet(),
+      );
+      expect(controller.bankConnections.map((b) => b.connectionId).toSet(), {
+        'bank-b',
+        'bank-c',
+      });
+    },
+  );
+
+  test('individual disconnect clears only its own pending repair', () async {
+    await link('bank-a');
+    await link('bank-b');
+    await controller.beginBankReconnect('bank-a');
+    expect(controller.hasPendingBankConnection, true);
+    await controller.disconnectBankConnection('bank-a');
+    expect(controller.hasPendingBankConnection, false);
+    expect(controller.bankConnections.single.connectionId, 'bank-b');
+    expect(vault.values.values.any((v) => v.contains('session-bank-a')), false);
+  });
+
+  test('stale remote connection removal is idempotent and does not delete saved accounts', () async {
+    await link('bank-a');
+    backend.ids.remove('bank-a');
+    final row = (await controller.reviewBankConnections()).single;
+    expect(row.authorizationPresent, false);
+    expect(row.enabled, true);
+    await controller.disconnectBankConnection('bank-a');
+    await controller.disconnectBankConnection('bank-a');
+    expect(controller.bankConnections, isEmpty);
+    expect(controller.accounts, hasLength(2));
+    expect(controller.entries, hasLength(1));
+  });
+
+  test('mismatched disconnect acknowledgement cannot be accepted as another bank removal', () async {
+    await link('bank-a');
+    await link('bank-b');
+    backend.wrongDisconnectAck = true;
+    await expectLater(
+      controller.disconnectBankConnection('bank-a'),
+      throwsA(isA<BankConnectionException>()),
+    );
+    expect(controller.bankConnections.single.connectionId, 'bank-b');
+    expect(controller.authorizedBankConnections.keys, contains('bank-a'));
+    backend.wrongDisconnectAck = false;
+    await controller.disconnectBankConnection('bank-a');
+    expect(controller.authorizedBankConnections.keys, ['bank-b']);
+  });
+
+  test(
+    'restoring excluded disconnected history does not reactivate bank updates',
+    () async {
+      await link('bank-a');
+      await link('bank-b');
+      backend.previewDuplicates['bank-a'] = ['bank-b'];
+      await controller.reviewBankConnections();
+      await controller.excludeDuplicateBank('bank-a', 'bank-b');
+      await controller.disconnectBankConnection('bank-a');
+      await controller.restoreExcludedBank('bank-a');
+      final row = (await controller.reviewBankConnections()).singleWhere(
+        (r) => r.id == 'bank-a',
+      );
+      expect(row.excluded, false);
+      expect(row.enabled, false);
+      expect(row.authorizationPresent, false);
+      expect(controller.accounts, hasLength(4));
+      expect(controller.bankConnections.single.connectionId, 'bank-b');
+      await reopen();
+      expect(controller.bankConnections.single.connectionId, 'bank-b');
+    },
+  );
+
+  test(
+    'newly returned loan can join existing sync without another Plaid link',
+    () async {
+      backend.hideLoan = true;
+      await link('bank-a');
+      expect(controller.netWorth.debtsMinor, 0);
+      final starts = backend.linkStarts;
+      backend.hideLoan = false;
+      final preview = await controller.previewExistingBankAccounts('bank-a');
+      expect(preview.accounts, hasLength(2));
+      expect(backend.linkStarts, starts);
+      await controller.confirmBankConnection(
+        preview.accounts.map((a) => a.accountKey).toSet(),
+      );
+      expect(controller.netWorth.debtsMinor, 1000000);
+      expect(controller.bankConnections, hasLength(1));
+      await reopen();
+      backend.loanBalance = -990000;
+      await controller.syncBanks(force: true);
+      expect(controller.netWorth.debtsMinor, 990000);
+      expect(backend.linkStarts, starts);
+    },
+  );
 }

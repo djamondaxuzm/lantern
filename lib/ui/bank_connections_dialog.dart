@@ -4,7 +4,7 @@ import '../domain/bank_connection_review.dart';
 import '../domain/models.dart';
 import 'ui_components.dart';
 
-/// Reviews connections without exposing credentials or changing bank access.
+/// Manages individual links and saved data without exposing credentials.
 class BankConnectionsDialog extends StatefulWidget {
   const BankConnectionsDialog({
     super.key,
@@ -13,6 +13,9 @@ class BankConnectionsDialog extends StatefulWidget {
     required this.restore,
     required this.repair,
     this.replace,
+    this.disconnect,
+    this.diagnose,
+    this.errorMessage,
   });
 
   final Future<List<BankConnectionReview>> Function() load;
@@ -23,6 +26,11 @@ class BankConnectionsDialog extends StatefulWidget {
   /// The management dialog closes first. The caller owns authorization and errors.
   final Future<void> Function(String id) repair;
   final Future<void> Function(String previousId, String replacementId)? replace;
+  final Future<void> Function(String id)? disconnect;
+  final Future<void> Function(String id)? diagnose;
+
+  /// Only user-safe controller messages, never raw provider exceptions.
+  final String? Function()? errorMessage;
 
   @override
   State<BankConnectionsDialog> createState() => _BankConnectionsDialogState();
@@ -146,8 +154,10 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 12),
-                const Text(
-                  'Its saved accounts and transactions will count in your totals again, and bank updates can resume. Restoring a duplicate may count the same money twice.',
+                Text(
+                  connection.authorizationPresent
+                      ? 'Its saved accounts and transactions will count in your totals again, and bank updates can resume. Restoring a duplicate may count the same money twice.'
+                      : 'Its saved accounts and transactions will count in your totals again. This does not reconnect the bank. Restoring a duplicate may count the same money twice.',
                 ),
                 const SizedBox(height: 12),
                 _AccountDetails(connection: connection),
@@ -228,6 +238,41 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
     await widget.replace!(connection.id, id);
   }
 
+  Future<void> _disconnect(BankConnectionReview connection) async {
+    if (!_canChange || widget.disconnect == null) return;
+    setState(() => _busy = true);
+    try {
+      final confirmed = await confirmSingleBankRemoval(
+        context,
+        bankName: _label(connection),
+        excluded: connection.excluded,
+      );
+      if (!mounted || !confirmed) return;
+      setState(() => _saving = true);
+      await widget.disconnect!(connection.id);
+      if (mounted) await _load(changeSaved: true);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = widget.errorMessage?.call() ?? 'Could not confirm that this bank’s access was removed. Saved records are kept. Refresh the connection details, then try Disconnect bank again.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _diagnose(BankConnectionReview connection) async {
+    if (!_canChange || widget.diagnose == null) return;
+    Navigator.pop(context);
+    await widget.diagnose!(connection.id);
+  }
+
   Future<void> _repair(BankConnectionReview connection) async {
     if (!_canChange) return;
     Navigator.pop(context);
@@ -247,7 +292,7 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Review the accounts shared by each bank. Excluding a duplicate keeps its saved history and authorization.',
+              'Disconnect a bank to stop its updates and remove its link. Saved records stay. Exclude duplicate only removes duplicate data from totals; it keeps bank access.',
               style: TextStyle(color: muted, height: 1.5),
             ),
             const SizedBox(height: 12),
@@ -300,11 +345,15 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
   Widget _card(BankConnectionReview connection) {
     final keepers = _keepers(connection);
     final replacements = _replacements(connection);
-    final status = connection.excluded
+    final status = !connection.authorizationPresent
+        ? connection.excluded
+              ? 'Disconnected · Saved data excluded from totals'
+              : 'Disconnected · Saved data kept'
+        : connection.excluded
         ? 'Excluded from totals · Updates paused'
         : connection.enabled
         ? 'Included · Updates enabled'
-        : 'Updates paused';
+        : 'Updates paused · Bank access still linked';
     return Card(
       key: ValueKey('bank-connection-${connection.id}'),
       margin: EdgeInsets.zero,
@@ -350,11 +399,12 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
                     child: const Text('Restore connection'),
                   )
                 else ...[
-                  OutlinedButton(
-                    key: ValueKey('repair-bank-${connection.id}'),
-                    onPressed: _canChange ? () => _repair(connection) : null,
-                    child: const Text('Repair access / add accounts'),
-                  ),
+                  if (connection.authorizationPresent)
+                    OutlinedButton(
+                      key: ValueKey('repair-bank-${connection.id}'),
+                      onPressed: _canChange ? () => _repair(connection) : null,
+                      child: const Text('Repair access / add accounts'),
+                    ),
                   if (replacements.isNotEmpty)
                     TextButton(
                       key: ValueKey('replace-bank-${connection.id}'),
@@ -368,6 +418,23 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
                       child: const Text('Exclude duplicate'),
                     ),
                 ],
+                if (connection.authorizationPresent && widget.diagnose != null)
+                  TextButton.icon(
+                    key: ValueKey('diagnose-bank-${connection.id}'),
+                    onPressed: _canChange ? () => _diagnose(connection) : null,
+                    icon: const Icon(Icons.search, size: 18),
+                    label: const Text('Check missing accounts'),
+                  ),
+                if (widget.disconnect != null &&
+                    (connection.authorizationPresent || connection.enabled))
+                  OutlinedButton.icon(
+                    key: ValueKey('disconnect-bank-${connection.id}'),
+                    onPressed: _canChange
+                        ? () => _disconnect(connection)
+                        : null,
+                    icon: const Icon(Icons.link_off, size: 18),
+                    label: const Text('Disconnect bank'),
+                  ),
               ],
             ),
           ],
@@ -376,6 +443,53 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
     );
   }
 }
+
+/// Confirmation shared by the management dialog and the quick bank panel.
+Future<bool> confirmSingleBankRemoval(
+  BuildContext context, {
+  required String bankName,
+  bool excluded = false,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Disconnect this bank?'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                bankName,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'This stops updates and removes only this bank’s access from your connector. Other linked banks stay connected.',
+              ),
+              const SizedBox(height: 12),
+              Text(
+                excluded
+                    ? 'Saved accounts and transactions stay on this device and remain excluded from your totals.'
+                    : 'Saved accounts and transactions stay on this device. Saved balances still count in your totals; excluding duplicate data is a separate action.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-disconnect-bank'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Disconnect bank'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 class _AccountDetails extends StatelessWidget {
   const _AccountDetails({required this.connection});
@@ -399,7 +513,7 @@ class _AccountDetails extends StatelessWidget {
                 ? formatMoney(account.balanceMinor)
                 : '${account.currency} ${formatMoney(account.balanceMinor).replaceFirst(r'$', '')}',
             caption:
-                'Bank balance · ${formatDate(account.balanceAt.toLocal())}',
+                'Balance retrieved · ${formatDate(account.balanceAt.toLocal())}',
           ),
         for (final account in connection.savedAccounts)
           if (connection.accounts.isEmpty)

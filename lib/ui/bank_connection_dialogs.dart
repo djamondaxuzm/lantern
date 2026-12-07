@@ -90,14 +90,18 @@ Future<void> beginBankConnection(
 
 Future<void> showBankConnectionsDialog(
   BuildContext context,
-  AppController controller,
-) async {
+  AppController controller, {
+  Future<void> Function(String id)? diagnose,
+}) async {
   await showDialog<void>(
     context: context,
     builder: (_) => BankConnectionsDialog(
       load: controller.reviewBankConnections,
       excludeDuplicate: controller.excludeDuplicateBank,
       restore: controller.restoreExcludedBank,
+      disconnect: controller.disconnectBankConnection,
+      diagnose: diagnose,
+      errorMessage: () => controller.bankSyncError,
       replace: (previousId, replacementId) async {
         final workspace = controller.databasePath;
         try {
@@ -136,49 +140,52 @@ Future<void> showBankConnectionsDialog(
             );
         }
       },
-      repair: (id) async {
-        if (!context.mounted) return;
-        if (controller.hasPendingBankConnection) {
-          final proceed = await showDialog<bool>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: const Text('Use this existing connection?'),
-              content: const Text(
-                'Cancel the unfinished setup before repairing this bank. Its saved records and bank authorization will be kept.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: const Text('Back'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, true),
-                  child: const Text('Cancel setup and continue'),
-                ),
-              ],
-            ),
-          );
-          if (proceed != true || !context.mounted) return;
-          try {
-            await controller.cancelBankConnection();
-          } catch (_) {
-            if (context.mounted)
-              _notice(
-                context,
-                controller.bankSyncError ?? 'Could not cancel setup.',
-              );
-            return;
-          }
-        }
-        if (context.mounted)
-          await _openAuthorization(
-            context,
-            controller,
-            () => controller.beginBankReconnect(id),
-          );
-      },
+      repair: (id) => repairBankConnection(context, controller, id),
     ),
   );
+}
+
+Future<void> repairBankConnection(
+  BuildContext context,
+  AppController controller,
+  String connectionId,
+) async {
+  if (!context.mounted) return;
+  if (controller.hasPendingBankConnection) {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Use this existing connection?'),
+        content: const Text(
+          'Cancel the unfinished setup before repairing this bank. Its saved records and bank authorization will be kept.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cancel setup and continue'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !context.mounted) return;
+    try {
+      await controller.cancelBankConnection();
+    } catch (_) {
+      if (context.mounted)
+        _notice(context, controller.bankSyncError ?? 'Could not cancel setup.');
+      return;
+    }
+  }
+  if (context.mounted)
+    await _openAuthorization(
+      context,
+      controller,
+      () => controller.beginBankReconnect(connectionId),
+    );
 }
 
 Future<void> _openAuthorization(
@@ -230,9 +237,11 @@ Future<void> _awaitAuthorization(
           controller.confirmBankConnection(keys, accountKinds: kinds),
       errorMessage: () => controller.bankSyncError,
       isSandbox: controller.bankEnvironment == 'sandbox',
-      wasConnectionSaved: () => controller.bankConnections.any(
-        (connection) => connection.connectionId == preview.connectionId,
-      ),
+      wasConnectionSaved: () =>
+          !controller.isBankAccountSelectionPending(preview.connectionId) &&
+          controller.bankConnections.any(
+            (connection) => connection.connectionId == preview.connectionId,
+          ),
     ),
   );
 }
@@ -601,6 +610,36 @@ class _BankAuthorizationDialogState extends State<BankAuthorizationDialog>
       ],
     ),
   );
+}
+
+Future<void> confirmSingleBankDisconnect(
+  BuildContext context,
+  AppController controller,
+  String connectionId,
+  String bankName, {
+  bool excluded = false,
+}) async {
+  final workspace = controller.databasePath;
+  final confirmed = await confirmSingleBankRemoval(
+    context,
+    bankName: bankName,
+    excluded: excluded,
+  );
+  if (!confirmed || !context.mounted || controller.databasePath != workspace)
+    return;
+  try {
+    await controller.disconnectBankConnection(connectionId);
+    if (context.mounted) {
+      _notice(context, '$bankName disconnected. Saved records kept.');
+    }
+  } catch (_) {
+    if (context.mounted) {
+      _notice(
+        context,
+        controller.bankSyncError ?? 'Could not confirm that this bank’s access was removed. Saved records are kept. Open Manage bank connections to refresh and retry.',
+      );
+    }
+  }
 }
 
 Future<void> confirmBankDisconnect(

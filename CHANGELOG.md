@@ -1,5 +1,15 @@
 # Lantern changes
 
+## 0.5.2 preview - individual bank controls and missing-account diagnostics
+
+- Disconnect one bank from its quick action or management card. The confirmation names the selected link; other banks and all saved financial records remain intact. Saved balances remain in totals unless separately excluded.
+- Pause only the selected link before revoking access. Provider failures and encrypted-vault failures preserve retry information; acknowledgements must match the selected bank. Already-removed links can be cleaned up safely.
+- Preserve offline bank names and keep restored saved history disconnected when its authorization has been removed. Do not cancel another bank's unfinished setup.
+- Add Check missing accounts: read-only provider counts, import eligibility, consent/product metadata, actual transaction-update status, and a sanitized copyable support report. This distinguishes unavailable diagnostics from an empty account list.
+- Select newly available loan accounts on the existing authorization, then use normal automatic balance updates without creating a duplicate bank link. Missing provider accounts cannot be manufactured by the app.
+- Fix an existing-bank picker that could report success before a new selection was saved, and refresh quick removal actions immediately after a bank is authorized.
+- No database schema change or new paid Plaid product.
+
 ## 0.5.1 preview — physical lantern controls
 
 - Replace the lantern's sliders and switch panel with controls attached to its moving body: a brass wick wheel, ignition lever, and wind crown. Controls support drag, circular turns, scroll, keyboard and accessibility actions.

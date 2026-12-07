@@ -20,6 +20,7 @@ class BankConnectionReview {
     this.savedAccounts = const [],
     this.enabled = false,
     this.excluded = false,
+    this.authorizationPresent = false,
     this.duplicateConnectionIds = const [],
     this.error,
     this.lastSuccessAt,
@@ -27,7 +28,7 @@ class BankConnectionReview {
   final String id, institution;
   final List<BankAccountSnapshot> accounts;
   final List<BankSavedAccount> savedAccounts;
-  final bool enabled, excluded;
+  final bool enabled, excluded, authorizationPresent;
   final List<String> duplicateConnectionIds;
   final String? error;
   final DateTime? lastSuccessAt;
@@ -36,12 +37,13 @@ class BankConnectionReview {
 class BankStoredConnection {
   const BankStoredConnection({
     required this.id,
+    this.institution = 'Saved bank connection',
     required this.enabled,
     required this.excluded,
     required this.accounts,
     this.lastSuccessAt,
   });
-  final String id;
+  final String id, institution;
   final bool enabled, excluded;
   final List<BankSavedAccount> accounts;
   final DateTime? lastSuccessAt;

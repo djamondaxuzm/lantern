@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:cashflow/domain/bank_connection_review.dart';
 import 'package:cashflow/domain/bank_models.dart';
@@ -13,6 +17,7 @@ BankConnectionReview connection({
   String id = 'old',
   bool excluded = false,
   bool enabled = true,
+  bool authorizationPresent = true,
   bool synced = true,
   String? error,
   List<String> duplicates = const ['new'],
@@ -21,6 +26,7 @@ BankConnectionReview connection({
   id: id,
   institution: 'Monterey Credit Union',
   enabled: enabled,
+  authorizationPresent: authorizationPresent,
   excluded: excluded,
   duplicateConnectionIds: duplicates,
   error: error,
@@ -75,6 +81,9 @@ Future<void> openDialog(
   Future<void> Function(String, String)? exclude,
   Future<void> Function(String)? restore,
   Future<void> Function(String)? repair,
+  Future<void> Function(String)? disconnect,
+  Future<void> Function(String)? diagnose,
+  String? Function()? errorMessage,
   Future<void> Function(String, String)? replace,
   Size size = const Size(1280, 900),
 }) async {
@@ -84,6 +93,11 @@ Future<void> openDialog(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
+      debugShowCheckedModeBanner: false,
+      builder: (context, child) => RepaintBoundary(
+        key: const ValueKey('bank-management-preview'),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           body: FilledButton(
@@ -95,6 +109,9 @@ Future<void> openDialog(
                 restore: restore ?? (_) async {},
                 repair: repair ?? (_) async {},
                 replace: replace,
+                disconnect: disconnect,
+                diagnose: diagnose,
+                errorMessage: errorMessage,
               ),
             ),
             child: const Text('Manage'),
@@ -160,6 +177,246 @@ void main() {
       },
     );
   }
+
+  for (final size in [const Size(390, 844), const Size(1280, 900)]) {
+    testWidgets(
+      'disconnect names only the selected bank and keeps saved data at ${size.width}',
+      (tester) async {
+        var connected = true;
+        final calls = <String>[];
+        await openDialog(
+          tester,
+          size: size,
+          load: () async => [
+            connection(enabled: connected, authorizationPresent: connected),
+            connection(id: 'new', duplicates: const ['old']),
+          ],
+          disconnect: (id) async {
+            calls.add(id);
+            connected = false;
+          },
+        );
+        await tester.runAsync(() async {
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(const ValueKey('bank-management-preview')),
+          );
+          final image = await boundary.toImage(pixelRatio: 1);
+          try {
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            final file = File(
+              'outputs/previews/bank-disconnect-${size.width.toInt()}.png',
+            );
+            await file.parent.create(recursive: true);
+            await file.writeAsBytes(bytes!.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+        await tapKey(tester, 'disconnect-bank-old');
+        final confirmation = find.ancestor(
+          of: find.byKey(const ValueKey('confirm-disconnect-bank')),
+          matching: find.byType(AlertDialog),
+        );
+        expect(
+          find.descendant(
+            of: confirmation,
+            matching: find.text('Monterey Credit Union · Connection 1'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Saved balances still count'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Other linked banks stay connected'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(calls, isEmpty);
+        await tapKey(tester, 'disconnect-bank-old');
+        await tapKey(tester, 'confirm-disconnect-bank');
+        expect(calls, ['old']);
+        expect(find.text('Disconnected · Saved data kept'), findsOneWidget);
+        expect(
+          find.text('Saved balance · 18 saved transactions'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('disconnect-bank-old')), findsNothing);
+        expect(find.byKey(const ValueKey('repair-bank-old')), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('disconnect-bank-new')),
+          180,
+          scrollable: find.descendant(
+            of: find.byKey(const ValueKey('bank-management-list')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.byKey(const ValueKey('disconnect-bank-new')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'disconnect preserves an excluded bank and restoration does not reconnect',
+    (tester) async {
+      var connected = true;
+      await openDialog(
+        tester,
+        load: () async => [
+          connection(
+            excluded: true,
+            enabled: false,
+            authorizationPresent: connected,
+          ),
+        ],
+        disconnect: (_) async => connected = false,
+      );
+      await tapKey(tester, 'disconnect-bank-old');
+      expect(
+        find.textContaining('remain excluded from your totals'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Saved balances still count'), findsNothing);
+      await tapKey(tester, 'confirm-disconnect-bank');
+      expect(
+        find.text('Disconnected · Saved data excluded from totals'),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'restore-bank-old');
+      expect(
+        find.textContaining('This does not reconnect the bank'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('disconnect locks actions while saving and cannot submit twice', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final calls = <String>[];
+    var connected = true;
+    await openDialog(
+      tester,
+      load: () async => [
+        connection(enabled: connected, authorizationPresent: connected),
+      ],
+      disconnect: (id) async {
+        calls.add(id);
+        await pending.future;
+        connected = false;
+      },
+    );
+    await tapKey(tester, 'disconnect-bank-old');
+    await tester.tap(find.byKey(const ValueKey('confirm-disconnect-bank')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(calls, ['old']);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey('disconnect-bank-old')),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Close'))
+          .onPressed,
+      isNull,
+    );
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(calls, ['old']);
+    expect(find.text('Disconnected · Saved data kept'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('disconnect failures are safe and offer refresh then retry', (
+    tester,
+  ) async {
+    var calls = 0;
+    await openDialog(
+      tester,
+      load: () async => [connection(enabled: calls == 0)],
+      disconnect: (_) async {
+        calls++;
+        throw StateError('synthetic-private-token');
+      },
+      errorMessage: () => 'Bank access removal was not confirmed. Updates are paused. Retry Disconnect bank.',
+    );
+    await tapKey(tester, 'disconnect-bank-old');
+    await tapKey(tester, 'confirm-disconnect-bank');
+    expect(find.textContaining('Updates are paused. Retry'), findsOneWidget);
+    expect(find.textContaining('synthetic-private-token'), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey('disconnect-bank-old')),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tapKey(tester, 'refresh-bank-connections');
+    expect(
+      find.text('Updates paused · Bank access still linked'),
+      findsOneWidget,
+    );
+    await tapKey(tester, 'disconnect-bank-old');
+    await tapKey(tester, 'confirm-disconnect-bank');
+    expect(calls, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'stale enabled links can be disconnected without offering provider repair',
+    (tester) async {
+      final calls = <String>[];
+      await openDialog(
+        tester,
+        load: () async => [connection(authorizationPresent: false)],
+        disconnect: (id) async => calls.add(id),
+        diagnose: (_) async {},
+      );
+      expect(find.byKey(const ValueKey('repair-bank-old')), findsNothing);
+      expect(find.byKey(const ValueKey('diagnose-bank-old')), findsNothing);
+      await tapKey(tester, 'disconnect-bank-old');
+      await tapKey(tester, 'confirm-disconnect-bank');
+      expect(calls, ['old']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'missing-account check closes management and identifies only the selected link',
+    (tester) async {
+      String? diagnosed;
+      await openDialog(
+        tester,
+        load: () async => [connection()],
+        diagnose: (id) async => diagnosed = id,
+      );
+      await tapKey(tester, 'diagnose-bank-old');
+      expect(diagnosed, 'old');
+      expect(find.byType(BankConnectionsDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('excluding requires explicit keeper selection and confirmation', (
     tester,
@@ -408,6 +665,7 @@ void main() {
           connection(error: 'The old authorization is no longer valid.'),
           BankConnectionReview(
             id: 'new',
+            authorizationPresent: true,
             institution: 'Monterey Credit Union',
             accounts: connection(id: 'new', currentAccounts: true).accounts,
             duplicateConnectionIds: const ['old'],

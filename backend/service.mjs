@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {createHash, timingSafeEqual, randomUUID} from 'node:crypto';
 import {BankError, downloadDelta, normalizedAccounts} from './plaid.mjs';
 import {accountIdentity, matchingAccounts, duplicateIds} from './connection-identity.mjs';
+import {diagnoseConnection} from './connection-diagnostics.mjs';
 
 const hash = value => createHash('sha256').update(value).digest();
 const safeString = (value, max = 256) => typeof value === 'string' && value.length > 0 && value.length <= max && !/[\x00-\x1f]/.test(value);
@@ -278,16 +279,55 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       if (delta.status === 'INITIAL_UPDATE_COMPLETE') normalized.warnings.push('Recent transactions are ready; older history is still downloading at Plaid.');
       return {connectionId: body.connectionId, ...normalized, nextCursor: delta.nextCursor, transactionsSynced: true, fetchedAt: clock().toISOString(), historyStatus: delta.status};
     }
+    const diagnosticMatch = /^\/v1\/connections\/([^/]+)\/diagnostics$/.exec(pathname);
+    if (method === 'GET' && diagnosticMatch) {
+      const id = decodeURIComponent(diagnosticMatch[1]);
+      return {connectionId: id, ...await diagnoseConnection(plaid, connection(id))};
+    }
     const deleteMatch = /^\/v1\/connections\/([^/]+)$/.exec(pathname);
     if (method === 'DELETE' && deleteMatch) {
-      const id = decodeURIComponent(deleteMatch[1]); const item = connection(id);
-      try { await plaid.call('/item/remove', {access_token: item.accessToken}); }
-      catch (error) { if (error.code !== 'INVALID_ACCESS_TOKEN' && error.code !== 'ITEM_NOT_FOUND') throw error; }
-      await mutate(() => {
-        delete vault.state.connections[id];
-        for (const [key, session] of Object.entries(vault.state.sessions)) if (session.connectionId === id || session.reconnectId === id) delete vault.state.sessions[key];
-      });
-      return {disconnected: true};
+      let id;
+      try { id = decodeURIComponent(deleteMatch[1]); } catch {
+        throw new BankError('INVALID_REQUEST', 'Invalid bank connection identifier.', 400);
+      }
+      if (!safeString(id) || /[\x00-\x1f\x7f]/.test(id)) {
+        throw new BankError('INVALID_REQUEST', 'Invalid bank connection identifier.', 400);
+      }
+      const item = Object.hasOwn(vault.state.connections, id) ? vault.state.connections[id] : null;
+      if (item) {
+        try {
+          const result = await plaid.call('/item/remove', {access_token: item.accessToken});
+          // Modern Plaid returns request_id; only old API versions return removed.
+          if (!result || result.removed === false ||
+              (!safeString(result.request_id, 256) && result.removed !== true)) {
+            throw new BankError('DISCONNECT_NOT_CONFIRMED',
+              'The bank provider did not confirm removal. The saved connection was kept; retry disconnecting this bank.');
+          }
+        } catch (error) {
+          // INVALID_ACCESS_TOKEN can also mean a different environment or
+          // developer account. It is not proof that an Item was revoked.
+          if (error instanceof BankError && error.code === 'INVALID_ACCESS_TOKEN') {
+            throw new BankError('DISCONNECT_NOT_CONFIRMED',
+              'Plaid could not confirm this bank was removed. Its saved connection was kept. Check the bank connection settings and retry.');
+          }
+          if (!(error instanceof BankError) || error.code !== 'ITEM_NOT_FOUND') throw error;
+        }
+      }
+      const removedSessionIds = Object.entries(vault.state.sessions)
+        .filter(([, session]) => session.connectionId === id || session.reconnectId === id)
+        .map(([key]) => key);
+      if (item || removedSessionIds.length) {
+        try {
+          await mutate(() => {
+            delete vault.state.connections[id];
+            for (const key of removedSessionIds) delete vault.state.sessions[key];
+          });
+        } catch {
+          throw new BankError('DISCONNECT_SAVE_FAILED',
+            'Bank access removal was confirmed, but the connector could not save it. Retry disconnecting this bank. Saved financial records and other bank links were kept.', 503);
+        }
+      }
+      return {disconnected: true, connectionId: id, removedSessionIds};
     }
     throw new BankError('NOT_FOUND', 'Unknown bank service endpoint.', 404);
   }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../app_controller.dart';
 import '../domain/models.dart';
 import 'bank_connection_dialogs.dart';
+import 'bank_diagnostics_dialog.dart';
 import 'bank_connection_panel.dart';
 import 'cashflow_chart.dart';
 import 'spending_goals_panel.dart';
@@ -961,6 +962,18 @@ class _CashflowHomeState extends State<CashflowHome> {
     ),
   );
 
+  String _bankRemovalLabel(String id) {
+    final labels = c.authorizedBankConnections;
+    final name = labels[id] ?? c.bankConnectionName(id);
+    final matching = labels.entries
+        .where((entry) => entry.value == name)
+        .toList();
+    if (matching.length < 2) return name;
+    return name +
+        ' · Connection ' +
+        (matching.indexWhere((entry) => entry.key == id) + 1).toString();
+  }
+
   Widget _bankPanel() => c.isRecoveredWorkspace
       ? const SizedBox.shrink()
       : BankConnectionPanel(
@@ -982,7 +995,22 @@ class _CashflowHomeState extends State<CashflowHome> {
           onBegin: () => beginBankConnection(context, c),
           onComplete: () => completeBankConnection(context, c),
           onReconnect: () => showBankReconnectDialog(context, c),
-          onManage: () => showBankConnectionsDialog(context, c),
+          onManage: () => showBankConnectionsDialog(
+            context,
+            c,
+            diagnose: (id) => showBankDiagnosticsDialog(context, c, id),
+          ),
+          connections: [
+            for (final entry in c.authorizedBankConnections.entries)
+              BankConnectionPanelEntry(id: entry.key, name: entry.value),
+          ],
+          onDisconnectBank: (id) => confirmSingleBankDisconnect(
+            context,
+            c,
+            id,
+            _bankRemovalLabel(id),
+            excluded: c.isBankConnectionExcluded(id),
+          ),
           onSync: () async {
             try {
               await c.syncBanks(force: true);
