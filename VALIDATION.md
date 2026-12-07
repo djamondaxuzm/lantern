@@ -48,7 +48,7 @@ Coverage added in this pass includes:
   continuous rain drift. Six cache-refinement image comparisons were identical.
 
 All financial fixtures and bank providers were synthetic. No personal database
-or live bank credentials were opened. The one-time Monterey diagnostic still
+or live bank credentials were opened. The one-time live account diagnostic still
 requires the owner's explicit authorization; no exact upstream loan-availability
 cause or successful real loan sync is claimed. No new paid Plaid product,
 database migration, shared cloud service or dependency was introduced.
@@ -140,7 +140,7 @@ dart-mcp-windows-focused-v05.json, dart-mcp-packaging-v05.json,
 portable-runtime-probe-v05.json, backend-windows-v05.log, and consumer-package-v05.json.
 Individual feature receipts and 390/1280 previews are retained alongside these.
 
-Limits: live Monterey/provider loan coverage still requires user authorization;
+Limits: live provider loan coverage still requires user authorization;
 no mobile native build or app-store submission was performed. Replacing a
 connection in Manage requires a new Item already authorized at the connector.
 Old unique history is retained but excluded, not guessed into the replacement.
