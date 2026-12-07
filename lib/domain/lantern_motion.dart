@@ -15,6 +15,10 @@ class LanternMotion {
   /// Monotonic simulation seconds. Pausing advance also pauses all air/flame
   /// signals; there is no periodic reset that could make weather jump.
   double phase = 0;
+
+  /// Integrated air travel keeps rain continuous when wind changes, instead of
+  /// multiplying the entire elapsed time by the latest wind setting.
+  double windTravel = 0;
   double _wind = 0;
 
   double get smoothedWind => _wind;
@@ -89,6 +93,7 @@ class LanternMotion {
     angle = 0;
     velocity = 0;
     phase = 0;
+    windTravel = 0;
     _wind = 0;
   }
 
@@ -121,7 +126,10 @@ class LanternMotion {
     final response = 1 - math.exp(-3.4 * dt);
     for (var i = 0; i < steps; i++) {
       phase += dt;
+      final previousWind = _wind;
       _wind += (target - _wind) * response;
+      // Exact integral of this exponential wind response over the substep.
+      windTravel += target * dt + (previousWind - target) * response / 3.4;
       if (target == 0 && _wind < .00001) _wind = 0;
       if (held) continue;
       final air = gust * 1.7;

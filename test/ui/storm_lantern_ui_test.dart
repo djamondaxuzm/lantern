@@ -117,6 +117,124 @@ void main() {
   }
 
   test(
+    'glass brush memory is bounded and invalid gestures cannot alter it',
+    () {
+      final visual = LanternVisualState();
+      for (var i = 0; i < 3000; i++) {
+        visual.wipeGlass(
+          Offset(220, 290 + (i % 150).toDouble()),
+          Offset(340, 300 + (i % 140).toDouble()),
+        );
+        expect(
+          visual.glassWipeCount,
+          lessThanOrEqualTo(LanternVisualState.maximumWipeSamples),
+        );
+      }
+      expect(visual.glassWipeCount, greaterThan(0));
+      final count = visual.glassWipeCount, revision = visual.glassRevision;
+      visual.wipeGlass(const Offset(double.nan, 0), const Offset(280, 360));
+      visual.wipeGlass(
+        const Offset(280, 360),
+        const Offset(double.infinity, 0),
+      );
+      expect(visual.glassWipeCount, count);
+      expect(visual.glassRevision, revision);
+      expect(visual.brightness, .72);
+      expect(visual.wind, .2);
+      visual.clearGlass();
+      expect(visual.glassCleared, true);
+      expect(visual.glassWipeCount, 0);
+      visual.mistGlass();
+      expect(visual.glassCleared, false);
+      expect(visual.glassWipeCount, 0);
+    },
+  );
+
+  for (final width in [390.0, 1280.0]) {
+    testWidgets(
+      'glass wipe follows the rotated chimney with keyboard access at ${width.toInt()}px',
+      (tester) async {
+        final screenshot = await open(tester, width, reduced: true);
+        await dragControl(tester, const Offset(280, 148), const Offset(65, 0));
+        final render = painter(tester);
+        final angle = render.motion.angle,
+            wick = render.visual.brightness,
+            wind = render.visual.wind;
+        expect(angle.abs(), greaterThan(.05));
+        expect(
+          (tester.getCenter(find.byKey(const ValueKey('lantern-part-wick'))) -
+                  point(tester, LanternSceneGeometry.wickCenter))
+              .distance,
+          lessThan(.01),
+        );
+        await dragControl(tester, const Offset(250, 315), const Offset(60, 95));
+        expect(render.visual.glassWipeCount, greaterThan(0));
+        expect(render.motion.angle, angle);
+        expect(render.visual.brightness, wick);
+        expect(render.visual.wind, wind);
+        await tester.pumpAndSettle();
+        expect(render.motion.phase, 0);
+        expect(render.visual.elapsed, 0);
+        expect(tester.binding.transientCallbackCount, 0);
+        await capture(
+          tester,
+          screenshot,
+          'storm-lantern-wiped-${width.toInt()}',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(render.visual.glassCleared, true);
+        expect(render.visual.glassWipeCount, 0);
+        expect(
+          find.text('GLASS CLEAR · Left arrow restores mist'),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump();
+        expect(render.visual.glassCleared, false);
+        await tester.tap(find.byKey(const ValueKey('storm-lantern-reset')));
+        await tester.pump();
+        expect(render.visual.glassWipeCount, 0);
+        expect(render.visual.glassCleared, false);
+        expect(tester.takeException(), isNull);
+        await close(tester);
+      },
+    );
+  }
+
+  testWidgets(
+    'extinguishing smoke is finite, pauses in background, and ignition grows gradually',
+    (tester) async {
+      await open(tester, 1280);
+      await tester.tapAt(point(tester, LanternSceneGeometry.ignitionCenter));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      final render = painter(tester);
+      expect(render.visual.hasSmoke, true);
+      expect(render.visual.lightLevel, lessThan(1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      final age = render.visual.smokeAge, light = render.visual.lightLevel;
+      await tester.pump(const Duration(seconds: 20));
+      expect(render.visual.smokeAge, age);
+      expect(render.visual.lightLevel, light);
+      expect(tester.binding.transientCallbackCount, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(render.visual.hasSmoke, false);
+      expect(render.visual.lightLevel, 0);
+      await tester.tapAt(point(tester, LanternSceneGeometry.ignitionCenter));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(render.visual.lightLevel, greaterThan(0));
+      expect(render.visual.lightLevel, lessThan(.5));
+      expect(render.visual.hasSmoke, false);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    },
+  );
+
+  test(
     'control geometry remains invertible and in the viewport while swinging',
     () {
       final controls = [
@@ -495,6 +613,27 @@ void main() {
         'lantern-motion/frame-${frame.toString().padLeft(3, '0')}',
       );
     }
+    visual.clearGlass();
+    visual.brightness = .72;
+    visual.lightLevel = .15;
+    visual.smokeAge = double.infinity;
+    motion.angle = .16;
+    repaint.value++;
+    await tester.pump();
+    await capture(tester, key, 'storm-lantern-igniting');
+    visual.lightLevel = .025;
+    visual.smokeAge = .36;
+    repaint.value++;
+    await tester.pump();
+    await capture(tester, key, 'storm-lantern-extinguishing');
+    visual.lightLevel = 1;
+    visual.smokeAge = double.infinity;
+    visual.mistGlass();
+    visual.wipeGlass(const Offset(250, 310), const Offset(305, 420));
+    repaint.value++;
+    await tester.pump();
+    await capture(tester, key, 'storm-lantern-glass-detail');
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -47,7 +47,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $release 'data') -Destination $destination -Recurse
     $runtime = Copy-WindowsCppRuntime -Destination $destination
     # Keep the same linked user/developer guides available offline in the ZIP.
-    foreach ($document in @('README.md', 'INSTALL.md', 'USER_GUIDE.md', 'DEVELOPING.md', 'IMPLEMENTATION.md', 'MCP.md', 'AGENTS.md', 'SECURITY.md', 'BANK_SETUP.md', 'VALIDATION.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md')) {
+    foreach ($document in @('README.md', 'INSTALL.md', 'USER_GUIDE.md', 'DEVELOPING.md', 'IMPLEMENTATION.md', 'MCP.md', 'AGENTS.md', 'SECURITY.md', 'BANK_SETUP.md', 'VALIDATION.md', 'PERFORMANCE.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot $document) -Destination $destination
     }
     $patchDocsDestination = Join-Path $destination 'third_party\flutter_secure_storage_windows'

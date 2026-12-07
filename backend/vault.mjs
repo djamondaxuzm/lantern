@@ -12,6 +12,20 @@ function validateState(value) {
   for (const [id, connection] of Object.entries(value.connections)) {
     if (!text(id, 256) || !record(connection) || !text(connection.accessToken) || !text(connection.createdAt, 100) || !Number.isFinite(Date.parse(connection.createdAt))) throw new Error('Invalid vault connection');
   }
+  // Optional additive metadata: old vaults reopen without being rewritten.
+  // Receipts contain only Item/session identifiers, never authorization tokens.
+  if (value.removals !== undefined) {
+    if (!record(value.removals) || Object.keys(value.removals).length > 32 ||
+        Buffer.byteLength(JSON.stringify(value.removals)) > 256 * 1024) throw new Error('Invalid removal receipts');
+    for (const [id, receipt] of Object.entries(value.removals)) {
+      if (!text(id, 256) || !record(receipt) ||
+          Object.keys(receipt).some(key => !['removedAt', 'sessionIds'].includes(key)) ||
+          !text(receipt.removedAt, 40) || !Number.isFinite(Date.parse(receipt.removedAt)) ||
+          !Array.isArray(receipt.sessionIds) || receipt.sessionIds.length > 512 ||
+          receipt.sessionIds.some(id => !text(id, 256)) ||
+          new Set(receipt.sessionIds).size !== receipt.sessionIds.length) throw new Error('Invalid removal receipt');
+    }
+  }
   for (const [id, session] of Object.entries(value.sessions)) {
     if (!text(id, 256) || !record(session) || !text(session.expiresAt, 100) || !Number.isFinite(Date.parse(session.expiresAt))) throw new Error('Invalid vault session');
     if (![session.linkToken, session.publicToken, session.connectionId].some(v => text(v))) throw new Error('Invalid vault session');

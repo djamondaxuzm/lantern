@@ -173,7 +173,6 @@ extension _BankRecoveryOperations on _Database {
     );
     final old = _bankState(previous), fresh = _bankState(replacement);
     if (previous == replacement ||
-        !old.enabled ||
         old.excluded ||
         fresh.excluded ||
         fresh.lastSuccessAt != null ||

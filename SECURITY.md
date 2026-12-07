@@ -256,3 +256,19 @@ app artifacts, checks bundled C++ runtime paths and encrypted vault/database
 round trips, and stops only the process it launched. Build the normal main
 entry point again before producing a consumer release; never distribute the
 synthetic probe folder.
+
+### Bank removal and review metadata
+
+A targeted disconnect retains a bounded receipt in the existing encrypted
+connector vault so a lost HTTP response or app restart can safely finish local
+setup cleanup. At most 32 recent receipts and 256 KiB of receipt metadata are
+kept, with at most 512 session identifiers per receipt. They contain only
+connection/session identifiers and a removal timestamp, not access tokens,
+balances, account numbers or transactions. Existing vaults need no reset or
+version migration. A removed bank's saved financial history stays in the
+encrypted database until an explicit, supported data action changes it.
+
+Possible duplicate names never cause an automatic merge or exclusion. A
+separate-account confirmation is held only in memory and bound to the reviewed
+preview, selected accounts and matching saved identities; stale or fabricated
+acknowledgments are rejected before import.

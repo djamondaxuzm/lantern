@@ -141,6 +141,24 @@ The forecast starts from saved liquid-account balances and includes only the pla
 
 **Insights → Review evidence → Review a new plan** lets you turn a detected pattern into a plan after checking it. Suggestions need repeated posted observations and show amount changes. They do not automatically know whether a subscription has ended. Month-end suggestions may retain a past calendar anchor to avoid date drift; dates before today do not enter the forecast.
 
+### Try a purchase or income change first
+
+Open **Planning > Try a what-if**. Choose one checking, savings or cash account,
+then a 30, 90 or 180 day preview. The starting balance and recurring plans are
+copied when you open the dialog.
+
+Use **Add change** for a hypothetical purchase, income or refund, and optionally
+enter a cash buffer. Compare the baseline and scenario curves, ending balance,
+lowest **day-end** balance and first day below your buffer. Same-day movements
+are combined; this view does not predict the order in which a bank will post them.
+Other accounts cannot cover a shortfall in the selected account automatically.
+
+Edit or remove assumptions to compare choices. **Reset** clears them; closing the
+dialog discards them. Nothing creates a transaction, pays a bill or changes a
+saved plan. Reopen the dialog after syncing to use newer balances. Estimates
+include only saved plans and your temporary changes, so allow for variable
+spending and bank delays.
+
 ## Review changes or undo a mistake
 
 Open **Transactions → Change history**. Supported changes made in this version appear with their affected-entry count. Choose **Undo change** and confirm after reading the description.
@@ -220,6 +238,23 @@ Choose **Manage bank connections -> Check missing accounts** to inspect what Pla
 
 To remove a single link, use **Disconnect bank** beside that bank in the bank-sync panel or its management card. The confirmation identifies the selected connection, including its number when two links share a bank name. Only that bank stops updating and has its access removed. Saved accounts, balances, transactions and classifications remain; their balances still count unless already excluded. This is different from **Exclude duplicate**, which removes duplicate records from totals while retaining their authorization. A removed link appears as disconnected saved history, not an active connection. If removal fails, that bank is paused and its protected credentials remain available for retry; other banks continue normally. If access was removed but unfinished-setup cleanup failed, resolve the secure-storage issue and use **Cancel unfinished setup** as directed.
 
+If a disconnect finished but its reply was interrupted, retry it. Lantern keeps
+a small encrypted removal receipt so the retry can finish the same setup cleanup
+without removing another bank. After restarting, **Complete unfinished setup**
+also recognizes an already-disconnected link and clears its stale pending step.
+
+**Disconnect all** stops before revoking anything if an unfinished authorization cannot be checked. Complete or cancel that setup and retry, or disconnect known links individually.
+
+When a new link resembles accounts already saved, Lantern asks whether they are
+separate real accounts. **Go back** keeps the selection open. If this is a relink,
+use **Manage bank connections** to review a replacement; disconnected saved
+accounts can also be replaced. Confirm **These are separate accounts** only for
+different real accounts that should both count. Matching names alone are not
+proof of a duplicate, and this confirmation applies only to that reviewed
+selection. Replacement imports first and excludes the old connection only after
+success; all old accounts become excluded, including any missing from the new
+selection. Their history is retained, not merged.
+
 Use **Manage bank connections** to compare current accounts, saved accounts and connection errors. If you previously authorized the same accounts twice, verify which connection works and choose **Exclude duplicate**, selecting the working connection to keep. The kept connection must have a successful import. Exclusion is reversible and removes duplicate balances and spending from current totals without deleting the original history or revoking either bank authorization. Any unique history in the excluded connection is retained but hidden from current reports; it is not copied into the keeper. The history chart also excludes these accounts using their originally recorded per-account observations. Raw snapshots remain intact; restoring the connection restores its recorded history. Days with no remaining observed accounts are omitted.
 
 A possible-duplicate badge is a prompt to review, not proof. Provider identities are used where available; a broken older connection may only have matching saved account names at the same institution. Review balances and account details before confirming. To add another account at the same bank, repair the existing connection instead of authorizing the same bank again.
@@ -228,4 +263,4 @@ If balances refresh but transaction history is unavailable, Lantern keeps the pr
 
 ## A small lantern to play with
 
-Click the Lantern icon or **Settings → Play with the storm lantern**. Grab the handle or body and release it to swing. Turn the brass wick wheel (or drag from its center) to adjust brightness; flick the side lever to ignite or extinguish the flame; twist the top crown to change the wind. You can scroll over the wheel/crown, or Tab to a part and use the arrow keys. Enter/Space activates a focused part. Reset is in the title bar. It never touches financial data or a network. Motion pauses when the dialog is hidden or the app backgrounds; reduced-motion settings disable automatic swinging.
+Click the Lantern icon or **Settings → Play with the storm lantern**. Grab the handle or body and release it to swing. Turn the brass wick wheel (or drag from its center) to adjust brightness; flick the side lever to ignite or extinguish the flame; twist the top crown to change the wind. You can scroll over the wheel/crown, or Tab to a part and use the arrow keys. Enter/Space activates a focused part. Wipe the glass with your finger or mouse to clear mist. The glass also has a keyboard-accessible clear/mist action. Ignition grows the flame; extinguishing leaves brief smoke, and reflections move with the swinging lantern. Reset is in the title bar. It never touches financial data or a network. Motion pauses when the dialog is hidden or the app backgrounds; reduced-motion settings disable automatic swinging.

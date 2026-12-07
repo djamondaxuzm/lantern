@@ -10,6 +10,55 @@ class LanternVisualState {
   double brightness = .72, wind = .2, lightLevel = 1, elapsed = 0;
   bool reducedMotion = false;
   String? activePart, hoverPart, focusPart;
+  static const smokeDuration = 1.6;
+  static const maximumWipeSamples = 48;
+  static const glassBrushRadius = 23.0;
+  double smokeAge = double.infinity;
+  bool get hasSmoke => smokeAge >= 0 && smokeAge < smokeDuration;
+  final List<Offset> _glassWipes = [];
+  bool glassCleared = false;
+  int glassRevision = 0;
+  int get glassWipeCount => _glassWipes.length;
+  Iterable<Offset> get glassWipes => _glassWipes;
+
+  void wipeGlass(Offset from, Offset to) {
+    if (glassCleared ||
+        !from.dx.isFinite ||
+        !from.dy.isFinite ||
+        !to.dx.isFinite ||
+        !to.dy.isFinite)
+      return;
+    final distance = (to - from).distance;
+    if (!distance.isFinite) return;
+    final steps = (distance / 12).ceil().clamp(1, 24);
+    var added = false;
+    final bounds = LanternSceneGeometry.glassBounds.inflate(glassBrushRadius);
+    for (var i = 0; i <= steps; i++) {
+      final point = Offset.lerp(from, to, i / steps)!;
+      if (!bounds.contains(point)) continue;
+      if (_glassWipes.isNotEmpty &&
+          (point - _glassWipes.last).distanceSquared < 16)
+        continue;
+      _glassWipes.add(point);
+      added = true;
+    }
+    if (_glassWipes.length > maximumWipeSamples) {
+      _glassWipes.removeRange(0, _glassWipes.length - maximumWipeSamples);
+    }
+    if (added) glassRevision++;
+  }
+
+  void clearGlass() {
+    _glassWipes.clear();
+    glassCleared = true;
+    glassRevision++;
+  }
+
+  void mistGlass() {
+    _glassWipes.clear();
+    glassCleared = false;
+    glassRevision++;
+  }
 }
 
 abstract final class LanternSceneGeometry {
@@ -18,6 +67,7 @@ abstract final class LanternSceneGeometry {
   static const wickCenter = Offset(366, 470);
   static const crownBounds = Rect.fromLTWH(230, 195.5, 100, 45);
   static const ignitionCenter = Offset(210, 490);
+  static const glassBounds = Rect.fromLTRB(202, 274, 358, 458);
   static const bodyBounds = Rect.fromLTRB(180, 75, 385, 550);
   static const handleBounds = Rect.fromLTRB(180, 75, 380, 270);
   // Extra room retains the complete body and controls at maximum swing.
@@ -53,7 +103,7 @@ class HighFidelityLanternPainter extends CustomPainter {
   final LanternVisualState visual;
   static const _dark = Color(0xFF101C21), _pale = Color(0xFFCFD5C7);
   static const _gold = Color(0xFFE7BB70), _amber = Color(0xFFFFAD42);
-  static const _glassBounds = Rect.fromLTRB(202, 274, 358, 458);
+  static const _glassBounds = LanternSceneGeometry.glassBounds;
   static final _handle = Path()
     ..moveTo(197, 274)
     ..cubicTo(175, 239, 178, 179, 185, 134)
@@ -85,11 +135,150 @@ class HighFidelityLanternPainter extends CustomPainter {
     ..cubicTo(236, 551, 205, 544, 201, 524)
     ..close();
 
+  static final _rearBars = Path()
+    ..moveTo(228, 272)
+    ..lineTo(215, 426)
+    ..quadraticBezierTo(222, 457, 242, 468)
+    ..moveTo(332, 272)
+    ..lineTo(345, 426)
+    ..quadraticBezierTo(338, 457, 318, 468);
+  static final _glassLeft = Path()
+    ..moveTo(229, 291)
+    ..cubicTo(225, 320, 213, 341, 216, 374)
+    ..cubicTo(216, 405, 223, 423, 229, 431);
+  static final _glassRight = Path()
+    ..moveTo(332, 302)
+    ..cubicTo(342, 331, 347, 351, 345, 381)
+    ..quadraticBezierTo(345, 412, 335, 429);
+  static final _burnerFrame = Path()
+    ..moveTo(252, 447)
+    ..lineTo(261, 433)
+    ..lineTo(270, 430)
+    ..lineTo(290, 430)
+    ..lineTo(299, 433)
+    ..lineTo(308, 447)
+    ..close();
+  static final _tankShine = Path()
+    ..moveTo(237, 468)
+    ..cubicTo(226, 493, 229, 524, 243, 540);
+  static final _frontBars = Path()
+    ..moveTo(207, 267)
+    ..cubicTo(195, 300, 191, 338, 191, 388)
+    ..cubicTo(192, 421, 203, 450, 218, 474)
+    ..moveTo(353, 267)
+    ..cubicTo(365, 300, 369, 338, 369, 388)
+    ..cubicTo(368, 421, 357, 450, 342, 474);
+  static final _warmCage = Path()
+    ..moveTo(199, 354)
+    ..quadraticBezierTo(195, 417, 220, 464)
+    ..moveTo(361, 354)
+    ..quadraticBezierTo(365, 417, 340, 464);
+  static final _guard = Path()
+    ..moveTo(195, 385)
+    ..cubicTo(239, 414, 321, 414, 365, 385);
+  static final _glassLeftSoft = _glassLeft.shift(const Offset(7, 0));
+  static final _frontBarsSheen = _frontBars.shift(const Offset(-1.2, 0));
+  static final _guardSheen = _guard.shift(const Offset(0, -.6));
+  static Path _machining(bool light) {
+    final path = Path();
+    for (var i = 0; i < 21; i++) {
+      if (i.isEven != light) continue;
+      final y = 484 + i * 2.5;
+      path.moveTo(205, y);
+      path.lineTo(356, y + .6);
+    }
+    return path;
+  }
+
+  static final _machiningLight = _machining(true);
+  static final _machiningDark = _machining(false);
+  static final _roofRidges = () {
+    final path = Path();
+    for (var i = 0; i < 9; i++) {
+      path.addArc(
+        Rect.fromLTWH(198 + i * 2.5, 239 + i * 3.8, 164 - i * 5, 30),
+        0,
+        math.pi,
+      );
+    }
+    return path;
+  }();
+  static final _dialTeeth = () {
+    final path = Path();
+    for (var i = 0; i < 32; i++) {
+      final a = i * math.pi * 2 / 32, d = Offset(math.cos(a), math.sin(a));
+      path.moveTo(d.dx * 18.5, d.dy * 18.5);
+      path.lineTo(d.dx * 21, d.dy * 21);
+    }
+    return path;
+  }();
+  static final _dialTicks = () {
+    final path = Path();
+    for (var i = 0; i <= 6; i++) {
+      final a = -math.pi * .75 + i * math.pi * 1.5 / 6 - math.pi / 2,
+          d = Offset(math.cos(a), math.sin(a));
+      final start = LanternSceneGeometry.wickCenter + d * 25.5;
+      final end = LanternSceneGeometry.wickCenter + d * 28;
+      path.moveTo(start.dx, start.dy);
+      path.lineTo(end.dx, end.dy);
+    }
+    return path;
+  }();
+  static final _crownTeeth = () {
+    final path = Path();
+    for (var i = 0; i < 15; i++) {
+      final a = .15 + i / 14 * (math.pi - .3),
+          x = 280 + math.cos(a) * 48,
+          y = 208 + math.sin(a) * 12;
+      path.moveTo(x, y - 2);
+      path.lineTo(x, y + 1.5);
+    }
+    return path;
+  }();
+
+  int _maskRevision = -1;
+  Path _condensationMask = Path();
+  Path get _fogMask {
+    if (_maskRevision == visual.glassRevision) return _condensationMask;
+    _maskRevision = visual.glassRevision;
+    if (visual.glassCleared) {
+      _condensationMask = Path();
+    } else if (visual.glassWipeCount == 0) {
+      _condensationMask = _glass;
+    } else {
+      final cleared = Path();
+      for (final point in visual.glassWipes) {
+        cleared.addOval(
+          Rect.fromCircle(
+            center: point,
+            radius: LanternVisualState.glassBrushRadius,
+          ),
+        );
+      }
+      // Rebuild the bounded wipe mask only when the finger actually moves.
+      _condensationMask = Path.combine(
+        PathOperation.difference,
+        _glass,
+        cleared,
+      );
+    }
+    return _condensationMask;
+  }
+
+  Offset get _lightPosition {
+    const distance = 410.0 - 74;
+    return Offset(
+      280 - math.sin(motion.angle) * distance,
+      74 + math.cos(motion.angle) * distance,
+    );
+  }
+
   double get _time => visual.reducedMotion ? 0 : visual.elapsed;
   double get _level => visual.lightLevel.clamp(0.0, 1.0);
   double get _wick => visual.brightness.clamp(0.0, 1.0);
   double get _power => _level * (.14 + _wick * .86);
-  double get _wind => visual.reducedMotion ? 0 : visual.wind.clamp(0.0, 1.0);
+  double get _wind =>
+      visual.reducedMotion ? 0 : motion.smoothedWind.clamp(0.0, 1.0);
   Color _alpha(Color color, double value) =>
       color.withValues(alpha: value.clamp(0.0, 1.0));
   Paint _fill(Color color) => Paint()..color = color;
@@ -101,26 +290,48 @@ class HighFidelityLanternPainter extends CustomPainter {
     ..strokeJoin = StrokeJoin.round;
   static final Map<int, List<double>> _evenStops = {};
 
+  // Explicitly opt in only immutable palettes. Resize variants are bounded;
+  // flame/light gradients keep their per-frame colors and never enter this cache.
+  static final Map<(Rect, bool, List<Color>, List<double>?), ui.Shader>
+  _fixedLinearShaders = {};
+  static final _vignetteShader = ui.Gradient.radial(
+    const Offset(280, 330),
+    390,
+    const [Color(0x00000000), Color(0x00000000), Color(0xAB03090E)],
+    const [0, .52, 1],
+  );
+
   Paint _linear(
     Rect r,
     List<Color> colors, {
     bool vertical = false,
     List<double>? stops,
-  }) => Paint()
-    ..shader = ui.Gradient.linear(
-      vertical ? r.topCenter : r.centerLeft,
-      vertical ? r.bottomCenter : r.centerRight,
-      colors,
-      stops ??
-          _evenStops.putIfAbsent(
-            colors.length,
-            () => List<double>.generate(
+    bool cache = false,
+  }) {
+    final key = (r, vertical, colors, stops);
+    var shader = cache ? _fixedLinearShaders[key] : null;
+    if (shader == null) {
+      shader = ui.Gradient.linear(
+        vertical ? r.topCenter : r.centerLeft,
+        vertical ? r.bottomCenter : r.centerRight,
+        colors,
+        stops ??
+            _evenStops.putIfAbsent(
               colors.length,
-              (index) => index / (colors.length - 1),
-              growable: false,
+              () => List<double>.generate(
+                colors.length,
+                (index) => index / (colors.length - 1),
+                growable: false,
+              ),
             ),
-          ),
-    );
+      );
+      if (cache && _fixedLinearShaders.length < 24) {
+        _fixedLinearShaders[key] = shader;
+      }
+    }
+    return Paint()..shader = shader;
+  }
+
   // Immutable shaders can be shared, but callers get a fresh Paint because
   // stroke/fill state is changed for cage bars. The cap prevents accidental
   // growth if a future detail introduces continuously varying rectangles.
@@ -237,12 +448,15 @@ class HighFidelityLanternPainter extends CustomPainter {
     final rect = viewport.inflate(.5);
     c.drawRect(
       rect,
-      _linear(rect, const [
-        Color(0xFF101B28),
-        Color(0xFF182A36),
-        Color(0xFF0A161E),
-      ], vertical: true),
+      _linear(
+        rect,
+        const [Color(0xFF101B28), Color(0xFF182A36), Color(0xFF0A161E)],
+        vertical: true,
+        cache: true,
+      ),
     );
+    final cloudPaint = _fill(const Color(0x0B677B86))
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24);
     for (var i = 0; i < 4; i++) {
       final drift = math.sin(_time * .025 + i * 1.7) * 16;
       c.drawOval(
@@ -251,35 +465,32 @@ class HighFidelityLanternPainter extends CustomPainter {
           width: 255,
           height: 128,
         ),
-        _fill(const Color(0x0B677B86))
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24),
+        cloudPaint,
       );
     }
-    _blur(c, const Offset(280, 366), 115, _amber, _power * .085, 64);
+    _blur(c, _lightPosition, 115, _amber, _power * .10, 64);
     final rainBounds = viewport.inflate(60);
+    final rainPaint = _line(
+      _alpha(const Color(0xFFBAD4DD), .018 + _wind * .075),
+      .65,
+    );
     for (var i = 0; i < 42; i++) {
       final y =
           ((i * 79.7 + _time * (80 + (i % 7) * 13)) % rainBounds.height) +
           rainBounds.top;
       final x =
-          ((i * 137.9 + 17 - _time * _wind * 17) % rainBounds.width) +
+          ((i * 137.9 +
+                  17 -
+                  (visual.reducedMotion ? 0 : motion.windTravel) * 17) %
+              rainBounds.width) +
           rainBounds.left;
       c.drawLine(
         Offset(x, y),
         Offset(x - 3 - _wind * 11, y + 9 + (i % 5) * 4),
-        _line(_alpha(const Color(0xFFBAD4DD), .018 + _wind * .075), .65),
+        rainPaint,
       );
     }
-    c.drawRect(
-      rect,
-      Paint()
-        ..shader = ui.Gradient.radial(
-          const Offset(280, 330),
-          390,
-          const [Color(0x00000000), Color(0x00000000), Color(0xAB03090E)],
-          const [0, .52, 1],
-        ),
-    );
+    c.drawRect(rect, Paint()..shader = _vignetteShader);
   }
 
   void _floor(Canvas c, Rect viewport) {
@@ -290,26 +501,29 @@ class HighFidelityLanternPainter extends CustomPainter {
         viewport.right + .5,
         math.max(665, viewport.bottom + .5),
       ),
-      _linear(const Rect.fromLTWH(0, 555, 560, 110), const [
-        Color(0x000A1319),
-        Color(0xFF060E14),
-      ], vertical: true),
+      _linear(
+        const Rect.fromLTWH(0, 555, 560, 110),
+        const [Color(0x000A1319), Color(0xFF060E14)],
+        vertical: true,
+        cache: true,
+      ),
     );
     c.drawOval(
       const Rect.fromLTWH(150, 550, 260, 37),
       _fill(const Color(0xA8000408))
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
     );
+    final reflectedX = _lightPosition.dx;
     c.drawOval(
-      const Rect.fromLTWH(178, 559, 204, 22),
-      _fill(_alpha(_amber, _power * .07))
+      Rect.fromCenter(center: Offset(reflectedX, 570), width: 204, height: 22),
+      _fill(_alpha(_amber, _power * .11))
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15),
     );
     for (var i = 0; i < 8; i++) {
       final width = 95.0 - i * 8;
       c.drawLine(
-        Offset(280 - width, 577 + i * 4.2),
-        Offset(280 + width, 577 + i * 4.2),
+        Offset(reflectedX - width, 577 + i * 4.2),
+        Offset(reflectedX + width, 577 + i * 4.2),
         _line(_alpha(_gold, _power * .025 * (1 - i / 9)), .7),
       );
     }
@@ -330,13 +544,7 @@ class HighFidelityLanternPainter extends CustomPainter {
       4.5,
       _metal(const Rect.fromLTWH(275, 71, 10, 10)),
     );
-    final bars = Path()
-      ..moveTo(228, 272)
-      ..lineTo(215, 426)
-      ..quadraticBezierTo(222, 457, 242, 468)
-      ..moveTo(332, 272)
-      ..lineTo(345, 426)
-      ..quadraticBezierTo(338, 457, 318, 468);
+    final bars = _rearBars;
     c.drawPath(bars, _line(const Color(0xFF19292D), 7));
     c.drawOval(
       const Rect.fromLTWH(215, 440, 130, 25),
@@ -357,6 +565,7 @@ class HighFidelityLanternPainter extends CustomPainter {
           Color(0xB53F5556),
         ],
         stops: const [0, .13, .34, .75, 1],
+        cache: true,
       ),
     );
     c.save();
@@ -392,34 +601,41 @@ class HighFidelityLanternPainter extends CustomPainter {
         }
       }
     }
-    final left = Path()
-      ..moveTo(229, 291)
-      ..cubicTo(225, 320, 213, 341, 216, 374)
-      ..cubicTo(216, 405, 223, 423, 229, 431);
+    _smoke(c);
+    final left = _glassLeft;
     c.drawPath(left, _line(const Color(0x3BD9EEEB), 5));
-    c.drawPath(
-      left.shift(const Offset(7, 0)),
-      _line(const Color(0x13DEECE3), 9),
-    );
-    final right = Path()
-      ..moveTo(332, 302)
-      ..cubicTo(342, 331, 347, 351, 345, 381)
-      ..quadraticBezierTo(345, 412, 335, 429);
+    c.drawPath(_glassLeftSoft, _line(const Color(0x13DEECE3), 9));
+    final right = _glassRight;
     c.drawPath(right, _line(const Color(0x24DFEAE2), 2.4));
     c.drawOval(
       const Rect.fromLTWH(234, 437, 92, 11),
       _line(_alpha(_gold, .1 + _power * .18), 1.4),
     );
-    for (var i = 0; i < 9; i++) {
-      final age = (_time * .012 + i * .117) % 1;
-      final x = i.isEven ? 226.0 + (i % 3) * 5 : 331.0 + (i % 3) * 3;
-      final bead = Rect.fromCenter(
-        center: Offset(x, 293 + age * 137),
-        width: 2.1 + (i % 3),
-        height: 4 + (i % 3) * 1.3,
+    if (!visual.glassCleared) {
+      c.save();
+      c.clipPath(_fogMask);
+      c.drawRect(
+        _glassBounds,
+        _linear(_glassBounds, const [
+          Color(0x24577578),
+          Color(0x163E5A5C),
+          Color(0x315C7777),
+        ], cache: true),
       );
-      c.drawOval(bead, _fill(const Color(0x2313262C)));
-      c.drawArc(bead, 3.3, 2, false, _line(const Color(0x5DDAE5DC), .7));
+      final beadPaint = _fill(const Color(0x2313262C));
+      final beadEdge = _line(const Color(0x5DDAE5DC), .7);
+      for (var i = 0; i < 9; i++) {
+        final age = (_time * .012 + i * .117) % 1;
+        final x = i.isEven ? 226.0 + (i % 3) * 5 : 331.0 + (i % 3) * 3;
+        final bead = Rect.fromCenter(
+          center: Offset(x, 293 + age * 137),
+          width: 2.1 + (i % 3),
+          height: 4 + (i % 3) * 1.3,
+        );
+        c.drawOval(bead, beadPaint);
+        c.drawArc(bead, 3.3, 2, false, beadEdge);
+      }
+      c.restore();
     }
     c.restore();
     c.drawPath(_glass, _line(const Color(0x754E6665), 1.5));
@@ -431,6 +647,11 @@ class HighFidelityLanternPainter extends CustomPainter {
     final lean = visual.reducedMotion ? 0.0 : motion.flameLean;
     final tip = Offset(280 + lean * 23, 431 - (66 + _wick * 55) * flicker);
     final sway = visual.reducedMotion ? 0.0 : math.sin(_time * 2.6) * 2.4;
+    c.save();
+    c.translate(280, 434);
+    final growth = math.sqrt(_level);
+    c.scale(.45 + .55 * growth, .08 + .92 * growth);
+    c.translate(-280, -434);
     final flame = Path()
       ..moveTo(280, 434)
       ..cubicTo(251, 432, 256, 405, 268 + lean * 8, 387)
@@ -483,6 +704,34 @@ class HighFidelityLanternPainter extends CustomPainter {
       _level * .42,
       5,
     );
+    c.restore();
+  }
+
+  void _smoke(Canvas c) {
+    if (visual.reducedMotion || !visual.hasSmoke) return;
+    final age = visual.smokeAge / LanternVisualState.smokeDuration;
+    for (var i = 0; i < 4; i++) {
+      final progress = (age * 1.1 - i * .07).clamp(0.0, 1.0);
+      final opacity = (1 - age) * math.sin(progress * math.pi) * .16;
+      if (opacity <= .001) continue;
+      final y = 424 - progress * 95;
+      final x =
+          280 +
+          math.sin(progress * 7 + i) * (4 + progress * 8) +
+          motion.flameLean * progress * 16;
+      final wisp = Path()
+        ..moveTo(x - 5, y + 13)
+        ..cubicTo(x + 10, y + 5, x - 12, y - 5, x + 3, y - 17);
+      c.drawPath(
+        wisp,
+        _line(_alpha(const Color(0xFFB6B5A6), opacity), 3 + progress * 5)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+    }
+    c.drawOval(
+      const Rect.fromLTWH(273, 428, 14, 3),
+      _fill(_alpha(const Color(0xFFFF7E27), (1 - age) * .7)),
+    );
   }
 
   void _burner(Canvas c) {
@@ -490,14 +739,7 @@ class HighFidelityLanternPainter extends CustomPainter {
       const Rect.fromLTWH(246, 436, 68, 22),
       _metal(const Rect.fromLTWH(246, 436, 68, 22), brass: true),
     );
-    final p = Path()
-      ..moveTo(252, 447)
-      ..lineTo(261, 433)
-      ..lineTo(270, 430)
-      ..lineTo(290, 430)
-      ..lineTo(299, 433)
-      ..lineTo(308, 447)
-      ..close();
+    final p = _burnerFrame;
     c.drawPath(p, _metal(const Rect.fromLTWH(250, 430, 60, 18), brass: true));
     c.drawOval(
       const Rect.fromLTWH(268, 426, 24, 9),
@@ -534,11 +776,12 @@ class HighFidelityLanternPainter extends CustomPainter {
     c.clipPath(_tank);
     c.drawRect(
       const Rect.fromLTWH(190, 455, 180, 100),
-      _linear(const Rect.fromLTWH(190, 455, 180, 100), const [
-        Color(0x353C595F),
-        Color(0x00000000),
-        Color(0xA0030C10),
-      ], vertical: true),
+      _linear(
+        const Rect.fromLTWH(190, 455, 180, 100),
+        const [Color(0x353C595F), Color(0x00000000), Color(0xA0030C10)],
+        vertical: true,
+        cache: true,
+      ),
     );
     c.drawOval(
       const Rect.fromLTWH(202, 459, 154, 27),
@@ -548,18 +791,9 @@ class HighFidelityLanternPainter extends CustomPainter {
       const Rect.fromLTWH(204, 459, 152, 15),
       _line(_alpha(_gold, .08 + _power * .22), 1),
     );
-    // Deterministic fine machining lines, without bitmap textures.
-    for (var i = 0; i < 21; i++) {
-      final y = 484 + i * 2.5;
-      c.drawLine(
-        Offset(205, y),
-        Offset(356, y + .6),
-        _line(_alpha(i.isEven ? _pale : _dark, .018), .65),
-      );
-    }
-    final shine = Path()
-      ..moveTo(237, 468)
-      ..cubicTo(226, 493, 229, 524, 243, 540);
+    c.drawPath(_machiningLight, _line(_alpha(_pale, .018), .65));
+    c.drawPath(_machiningDark, _line(_alpha(_dark, .018), .65));
+    final shine = _tankShine;
     c.drawPath(shine, _line(const Color(0x195F9995), 15));
     c.restore();
     c.drawPath(_tank, _line(const Color(0xFF071114), 1.5));
@@ -597,13 +831,7 @@ class HighFidelityLanternPainter extends CustomPainter {
   }
 
   void _cage(Canvas c) {
-    final bars = Path()
-      ..moveTo(207, 267)
-      ..cubicTo(195, 300, 191, 338, 191, 388)
-      ..cubicTo(192, 421, 203, 450, 218, 474)
-      ..moveTo(353, 267)
-      ..cubicTo(365, 300, 369, 338, 369, 388)
-      ..cubicTo(368, 421, 357, 450, 342, 474);
+    final bars = _frontBars;
     c.drawPath(bars, _line(const Color(0xFF071218), 12));
     c.drawPath(
       bars,
@@ -612,19 +840,10 @@ class HighFidelityLanternPainter extends CustomPainter {
         ..strokeWidth = 8.5
         ..strokeCap = StrokeCap.round,
     );
-    c.drawPath(
-      bars.shift(const Offset(-1.2, 0)),
-      _line(const Color(0x556D8D8D), 1.7),
-    );
-    final warm = Path()
-      ..moveTo(199, 354)
-      ..quadraticBezierTo(195, 417, 220, 464)
-      ..moveTo(361, 354)
-      ..quadraticBezierTo(365, 417, 340, 464);
+    c.drawPath(_frontBarsSheen, _line(const Color(0x556D8D8D), 1.7));
+    final warm = _warmCage;
     c.drawPath(warm, _line(_alpha(_amber, _power * .21), 1.3));
-    final guard = Path()
-      ..moveTo(195, 385)
-      ..cubicTo(239, 414, 321, 414, 365, 385);
+    final guard = _guard;
     c.drawPath(guard, _line(const Color(0xFF071319), 6));
     c.drawPath(
       guard,
@@ -633,10 +852,7 @@ class HighFidelityLanternPainter extends CustomPainter {
         ..strokeWidth = 3
         ..strokeCap = StrokeCap.round,
     );
-    c.drawPath(
-      guard.shift(const Offset(0, -.6)),
-      _line(_alpha(_gold, _power * .2), .7),
-    );
+    c.drawPath(_guardSheen, _line(_alpha(_gold, _power * .2), .7));
     for (final p in const [
       Offset(207, 272),
       Offset(353, 272),
@@ -653,15 +869,7 @@ class HighFidelityLanternPainter extends CustomPainter {
     c.drawPath(_roof, _line(const Color(0xFF071115), 1.5));
     c.save();
     c.clipPath(_roof);
-    for (var i = 0; i < 9; i++) {
-      c.drawArc(
-        Rect.fromLTWH(198 + i * 2.5, 239 + i * 3.8, 164 - i * 5, 30),
-        0,
-        math.pi,
-        false,
-        _line(const Color(0x227D9690), .8),
-      );
-    }
+    c.drawPath(_roofRidges, _line(const Color(0x227D9690), .8));
     c.drawOval(
       const Rect.fromLTWH(215, 235, 126, 29),
       _fill(_alpha(_pale, .08)),
@@ -722,7 +930,7 @@ class HighFidelityLanternPainter extends CustomPainter {
         Color(0xFF2D4247),
         Color(0xFF81978E),
         Color(0xFF263A40),
-      ]),
+      ], cache: true),
     );
     c.drawArc(
       const Rect.fromLTWH(230, 196, 100, 25),
@@ -731,16 +939,7 @@ class HighFidelityLanternPainter extends CustomPainter {
       false,
       _line(const Color(0xFFBDCAA9), 1.3),
     );
-    for (var i = 0; i < 15; i++) {
-      final a = .15 + i / 14 * (math.pi - .3),
-          x = 280 + math.cos(a) * 48,
-          y = 208 + math.sin(a) * 12;
-      c.drawLine(
-        Offset(x, y - 2),
-        Offset(x, y + 1.5),
-        _line(const Color(0x80546259), .9),
-      );
-    }
+    c.drawPath(_crownTeeth, _line(const Color(0x80546259), .9));
     final mark = 250 + visual.wind.clamp(0.0, 1.0) * 60;
     c.drawLine(Offset(mark, 202), Offset(mark, 207), _line(_gold, 2));
     c.drawOval(
@@ -779,10 +978,7 @@ class HighFidelityLanternPainter extends CustomPainter {
     c.save();
     c.translate(center.dx, center.dy);
     c.rotate(-math.pi * .75 + _wick * math.pi * 1.5);
-    for (var i = 0; i < 32; i++) {
-      final a = i * math.pi * 2 / 32, d = Offset(math.cos(a), math.sin(a));
-      c.drawLine(d * 18.5, d * 21, _line(const Color(0xFF3D3024), .85));
-    }
+    c.drawPath(_dialTeeth, _line(const Color(0xFF3D3024), .85));
     c.drawCircle(
       Offset.zero,
       15.5,
@@ -796,15 +992,7 @@ class HighFidelityLanternPainter extends CustomPainter {
     );
     c.restore();
     _screw(c, center, 3.2);
-    for (var i = 0; i <= 6; i++) {
-      final a = -math.pi * .75 + i * math.pi * 1.5 / 6 - math.pi / 2,
-          d = Offset(math.cos(a), math.sin(a));
-      c.drawLine(
-        center + d * 25.5,
-        center + d * 28,
-        _line(_alpha(_pale, .32), .9),
-      );
-    }
+    c.drawPath(_dialTicks, _line(_alpha(_pale, .32), .9));
   }
 
   void _ignition(Canvas c) {
@@ -858,7 +1046,9 @@ class HighFidelityLanternPainter extends CustomPainter {
     if (part == null) return;
     final opacity = visual.activePart != null ? .65 : .32;
     final color = _alpha(const Color(0xFFFFD58F), opacity);
-    if (part == 'wick') {
+    if (part == 'glass') {
+      c.drawPath(_glass, _line(color, 1.2));
+    } else if (part == 'wick') {
       c.drawCircle(LanternSceneGeometry.wickCenter, 30, _line(color, 1.3));
     } else if (part == 'crown') {
       c.drawRRect(
@@ -889,18 +1079,18 @@ class HighFidelityLanternPainter extends CustomPainter {
   void _foregroundWeather(Canvas c, Rect viewport) {
     if (_wind < .05) return;
     final rainBounds = viewport.inflate(70);
+    final rainPaint = _line(_alpha(const Color(0xFFC6DADE), _wind * .06), 1);
     for (var i = 0; i < 8; i++) {
       final y =
           ((i * 133 + _time * (155 + i * 9)) % rainBounds.height) +
           rainBounds.top;
       final x =
-          ((i * 183.7 + 45 - _time * _wind * 24) % rainBounds.width) +
+          ((i * 183.7 +
+                  45 -
+                  (visual.reducedMotion ? 0 : motion.windTravel) * 24) %
+              rainBounds.width) +
           rainBounds.left;
-      c.drawLine(
-        Offset(x, y),
-        Offset(x - 5 - _wind * 13, y + 27),
-        _line(_alpha(const Color(0xFFC6DADE), _wind * .06), 1),
-      );
+      c.drawLine(Offset(x, y), Offset(x - 5 - _wind * 13, y + 27), rainPaint);
     }
   }
 

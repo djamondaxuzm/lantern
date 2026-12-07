@@ -213,6 +213,11 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
     const sessionMatch = /^\/v1\/link\/([a-f0-9-]{36})$/.exec(pathname);
     if (sessionMatch && method === 'GET') {
       const session = vault.state.sessions[sessionMatch[1]];
+      if (!session && Object.values(vault.state.removals || {}).some(receipt =>
+          receipt.sessionIds.includes(sessionMatch[1]))) {
+        throw new BankError('BANK_CONNECTION_REMOVED',
+          'This bank was already disconnected. Its unfinished setup can be cleared without changing any other bank.', 410);
+      }
       if (!session) throw new BankError('NOT_FOUND', 'This authorization session was not found.', 404);
       if (session.connectionId) {
         const normalized = await accountsFor(connection(session.connectionId));
@@ -313,14 +318,33 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
           if (!(error instanceof BankError) || error.code !== 'ITEM_NOT_FOUND') throw error;
         }
       }
-      const removedSessionIds = Object.entries(vault.state.sessions)
+      const matchingSessions = Object.entries(vault.state.sessions)
         .filter(([, session]) => session.connectionId === id || session.reconnectId === id)
-        .map(([key]) => key);
-      if (item || removedSessionIds.length) {
+        .sort((a, b) => Date.parse(a[1].expiresAt) - Date.parse(b[1].expiresAt));
+      const previousReceipt = Object.hasOwn(vault.state.removals || {}, id)
+        ? vault.state.removals[id] : null;
+      const removedSessionIds = [...new Set([
+        ...(!item ? previousReceipt?.sessionIds || [] : []),
+        ...matchingSessions.map(([key]) => key),
+      ])];
+      if (item || matchingSessions.length) {
         try {
           await mutate(() => {
             delete vault.state.connections[id];
-            for (const key of removedSessionIds) delete vault.state.sessions[key];
+            for (const [key] of matchingSessions) delete vault.state.sessions[key];
+            // Commit acknowledgment metadata with removal. If the HTTP reply is
+            // lost, retries and a restarted app can finish their local cleanup.
+            // Keep recent receipts bounded; pruned ancient setup can still be
+            // explicitly cancelled through the idempotent session DELETE route.
+            const receipts = vault.state.removals ||= {};
+            delete receipts[id];
+            Object.defineProperty(receipts, id, {value: {
+              removedAt: clock().toISOString(), sessionIds: removedSessionIds.slice(-512),
+            }, enumerable: true, writable: true, configurable: true});
+            while (Object.keys(receipts).length > 32 ||
+                Buffer.byteLength(JSON.stringify(receipts)) > 256 * 1024) {
+              delete receipts[Object.keys(receipts)[0]];
+            }
           });
         } catch {
           throw new BankError('DISCONNECT_SAVE_FAILED',

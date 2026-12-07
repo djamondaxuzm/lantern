@@ -219,6 +219,9 @@ Future<void> main(List<String> arguments) async {
       final stagedReport = File('$reportPath.tmp');
       await stagedReport.writeAsString(jsonEncode(result), flush: true);
       await stagedReport.rename(reportPath);
+      // Report-mode probes are noninteractive helpers. The MCP/VM-service
+      // mode (without --report) stays alive until its caller stops it.
+      exit(result['success'] == true ? 0 : 1);
     }
   }
 }

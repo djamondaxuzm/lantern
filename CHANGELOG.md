@@ -1,14 +1,22 @@
 # Lantern changes
 
-## 0.5.2 preview - individual bank controls and missing-account diagnostics
+## 0.5.2 preview - bank controls, offline planning and performance
 
 - Disconnect one bank from its quick action or management card. The confirmation names the selected link; other banks and all saved financial records remain intact. Saved balances remain in totals unless separately excluded.
 - Pause only the selected link before revoking access. Provider failures and encrypted-vault failures preserve retry information; acknowledgements must match the selected bank. Already-removed links can be cleaned up safely.
 - Preserve offline bank names and keep restored saved history disconnected when its authorization has been removed. Do not cancel another bank's unfinished setup.
+- Recover a lost disconnect response or app restart with bounded encrypted removal receipts. Completing an already-removed pending setup clears only that setup.
+- Keep Disconnect all from claiming completion while an unresolved authorization remains; preserve that setup and allow targeted removal of known links.
+- Review possible relinks against disconnected saved accounts as well as active links. Explicit replacement preserves old history; a selection-bound confirmation permits genuinely separate accounts with matching names.
+- Receive bank responses in bounded typed-byte buffers and transfer raw bytes to the JSON worker, retaining the same 32 MiB limit and strict UTF-8 validation.
 - Add Check missing accounts: read-only provider counts, import eligibility, consent/product metadata, actual transaction-update status, and a sanitized copyable support report. This distinguishes unavailable diagnostics from an empty account list.
 - Select newly available loan accounts on the existing authorization, then use normal automatic balance updates without creating a duplicate bank link. Missing provider accounts cannot be manufactured by the app.
 - Fix an existing-bank picker that could report success before a new selection was saved, and refresh quick removal actions immediately after a bank is authorized.
-- No database schema change or new paid Plaid product.
+- Add a temporary what-if cash planner: choose a cash account, compare hypothetical income/outflows against saved recurring plans over 30/90/180 days, and inspect daily closing balances and a chosen cash buffer. Closing discards assumptions; actual financial records are never written.
+- Transaction search reads only the filtered transaction page. It preserves current overview/goal/insight results, handles date rollover, and rejects stale full-refresh or pagination responses. Loading another page after midnight also refreshes the rolling date range before applying an offset.
+- Limit category split validation to the report's date/account scope, preserving canonical split fallback and monetary results. See PERFORMANCE.md for measured results and limits.
+- Refine the storm lantern with wipeable glass, ignition growth, brief smoke/embers, moving reflections and continuous wind-driven rain. Animation ticks repaint without rebuilding unchanged controls; geometry and effects remain bounded.
+- No database schema change, dependency addition, new server requirement or new paid Plaid product.
 
 ## 0.5.1 preview — physical lantern controls
 

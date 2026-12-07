@@ -59,55 +59,65 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  test('late exclusion failure rolls back the entire replacement import and selection', () async {
-    final oldAccounts = await repo.getAccounts();
-    final oldEntries = (await repo.transactions(DateRange())).entries;
-    final db = sqlite3.open(path);
-    db.execute("""CREATE TRIGGER synthetic_replacement_failure BEFORE INSERT
+  for (final disconnected in [false, true]) {
+    test(
+      'late exclusion failure rolls back replacement with disconnected=$disconnected',
+      () async {
+        if (disconnected) await repo.disconnectBank('old');
+        final oldAccounts = await repo.getAccounts();
+        final oldEntries = (await repo.transactions(DateRange())).entries;
+        final db = sqlite3.open(path);
+        db.execute("""CREATE TRIGGER synthetic_replacement_failure BEFORE INSERT
       ON bank_connection_exclusions BEGIN
       SELECT RAISE(ABORT,'synthetic exclusion failure'); END""");
-    db.close();
-    final replacement = account('new-account', 3000);
-    await expectLater(
-      repo.replaceBankConnection(
-        previousId: 'old',
-        batch: batch('new', [replacement]),
-        accountKeys: {replacement.accountKey},
-      ),
-      throwsStateError,
-    );
-    expect(
-      (await repo.getAccounts()).map((row) => row.id),
-      oldAccounts.map((row) => row.id),
-    );
-    expect(
-      (await repo.transactions(DateRange())).entries.map((row) => row.id),
-      oldEntries.map((row) => row.id),
-    );
-    expect((await repo.getBankSyncState('old')).enabled, isTrue);
-    expect((await repo.getBankSyncState('old')).excluded, isFalse);
-    expect((await repo.getBankSyncState('old')).cursor, 'old-cursor');
-    expect((await repo.getBankSyncStates()).map((row) => row.connectionId), [
-      'old',
-    ]);
+        db.close();
+        final replacement = account('new-account', 3000);
+        await expectLater(
+          repo.replaceBankConnection(
+            previousId: 'old',
+            batch: batch('new', [replacement]),
+            accountKeys: {replacement.accountKey},
+          ),
+          throwsStateError,
+        );
+        expect(
+          (await repo.getAccounts()).map((row) => row.id),
+          oldAccounts.map((row) => row.id),
+        );
+        expect(
+          (await repo.transactions(DateRange())).entries.map((row) => row.id),
+          oldEntries.map((row) => row.id),
+        );
+        expect((await repo.getBankSyncState('old')).enabled, !disconnected);
+        expect((await repo.getBankSyncState('old')).excluded, isFalse);
+        expect((await repo.getBankSyncState('old')).cursor, 'old-cursor');
+        expect(
+          (await repo.getBankSyncStates()).map((row) => row.connectionId),
+          ['old'],
+        );
 
-    final verified = sqlite3.open(path);
-    expect(
-      verified.select('SELECT COUNT(*) AS n FROM accounts').single['n'],
-      1,
+        final verified = sqlite3.open(path);
+        expect(
+          verified.select('SELECT COUNT(*) AS n FROM accounts').single['n'],
+          1,
+        );
+        expect(
+          verified.select('SELECT COUNT(*) AS n FROM ledger').single['n'],
+          1,
+        );
+        verified.execute('DROP TRIGGER synthetic_replacement_failure');
+        verified.close();
+        await repo.replaceBankConnection(
+          previousId: 'old',
+          batch: batch('new', [replacement]),
+          accountKeys: {replacement.accountKey},
+        );
+        expect((await repo.getAccounts()).single.balanceMinor, 3000);
+        expect((await repo.getBankSyncState('old')).excluded, isTrue);
+        expect((await repo.getBankSyncState('new')).cursor, 'new-cursor');
+      },
     );
-    expect(verified.select('SELECT COUNT(*) AS n FROM ledger').single['n'], 1);
-    verified.execute('DROP TRIGGER synthetic_replacement_failure');
-    verified.close();
-    await repo.replaceBankConnection(
-      previousId: 'old',
-      batch: batch('new', [replacement]),
-      accountKeys: {replacement.accountKey},
-    );
-    expect((await repo.getAccounts()).single.balanceMinor, 3000);
-    expect((await repo.getBankSyncState('old')).excluded, isTrue);
-    expect((await repo.getBankSyncState('new')).cursor, 'new-cursor');
-  });
+  }
 
   test('replacement rejects balance-only fallback for accounts that need transaction history', () async {
     final replacement = BankAccountSnapshot(

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_controller.dart';
 import '../domain/bank_connection_preview.dart';
+import 'bank_duplicate_import_dialog.dart';
 import '../domain/models.dart';
 import 'bank_connection_panel.dart';
 import 'bank_connections_dialog.dart';
@@ -234,7 +235,7 @@ Future<void> _awaitAuthorization(
     builder: (_) => BankAccountPicker(
       preview: preview,
       onConfirm: (keys, kinds) =>
-          controller.confirmBankConnection(keys, accountKinds: kinds),
+          confirmReviewedBankImport(context, controller, preview, keys, kinds),
       errorMessage: () => controller.bankSyncError,
       isSandbox: controller.bankEnvironment == 'sandbox',
       wasConnectionSaved: () =>
@@ -243,6 +244,45 @@ Future<void> _awaitAuthorization(
             (connection) => connection.connectionId == preview.connectionId,
           ),
     ),
+  );
+}
+
+/// A canceled duplicate review leaves the account picker and authorization open.
+class BankImportReviewCancelled implements Exception {}
+
+Future<void> confirmReviewedBankImport(
+  BuildContext context,
+  AppController controller,
+  BankConnectionPreview preview,
+  Set<String> keys,
+  Map<String, AccountKind> kinds,
+) async {
+  final workspace = controller.databasePath;
+  final review = await controller.reviewBankImport(keys);
+  if (!context.mounted || controller.databasePath != workspace) {
+    throw BankImportReviewCancelled();
+  }
+  if (review != null) {
+    final separate = await showDialog<bool>(
+      context: context,
+      builder: (_) => BankDuplicateImportDialog(
+        selectedNames: [
+          for (final account in preview.accounts)
+            if (keys.contains(account.accountKey)) account.name,
+        ],
+        matches: review.matches,
+      ),
+    );
+    if (separate != true ||
+        !context.mounted ||
+        controller.databasePath != workspace) {
+      throw BankImportReviewCancelled();
+    }
+  }
+  await controller.confirmBankConnection(
+    keys,
+    accountKinds: kinds,
+    duplicateReview: review,
   );
 }
 
@@ -937,6 +977,8 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
         for (final key in _selected) key: _kinds[key]!,
       });
       if (mounted) Navigator.pop(context);
+    } on BankImportReviewCancelled {
+      // Deliberately return to selection without showing a save failure.
     } catch (_) {
       if (mounted && widget.wasConnectionSaved?.call() == true) {
         _notice(
@@ -985,7 +1027,7 @@ class _BankAccountPickerState extends State<BankAccountPicker> {
                 const SizedBox(height: 16),
                 if (widget.replacingConnection) ...[
                   const BankAlert(
-                    message: 'Importing these accounts will replace the old connection in totals and reports. Its unique history stays saved but excluded, and is not merged. Nothing switches if the new import fails.',
+                    message: 'Importing these accounts will replace the old connection in totals and reports. All old accounts become excluded, including any not selected here. Their history stays saved and is not merged. Check that the replacement covers every balance you still need. Nothing switches if the new import fails.',
                   ),
                   const SizedBox(height: 16),
                 ],

@@ -5,6 +5,7 @@ import 'package:cashflow/app_controller.dart';
 import 'package:cashflow/banking/bank_backend.dart';
 import 'package:cashflow/data/finance_repository.dart';
 import 'package:cashflow/domain/models.dart';
+import 'package:cashflow/domain/bank_import_duplicate_review.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../test_vault.dart';
@@ -19,6 +20,10 @@ class _RecoveryBackend {
   final failedSyncIds = <String>{};
   final failedDisconnectIds = <String>{};
   final disconnectRequests = <String>[];
+  final droppedDisconnectReplies = <String>{};
+  final removedSessions = <String>{};
+  final removalReceipts = <String, List<String>>{};
+  List<String> connectionWarnings = [];
   int linkStarts = 0;
   bool hideLoan = false, wrongDisconnectAck = false;
   final syncRequests = <Map<String, dynamic>>[];
@@ -107,6 +112,7 @@ class _RecoveryBackend {
         };
       } else if (path == '/v1/connections') {
         response = {
+          'warnings': connectionWarnings,
           'connections': [
             for (final id in ids)
               {'id': id, 'institution': 'Synthetic Credit Union'},
@@ -138,6 +144,14 @@ class _RecoveryBackend {
         final id = path.substring('/v1/link/session-'.length);
         if (request.method == 'DELETE') {
           response = {'cancelled': true};
+        } else if (removedSessions.contains('session-' + id)) {
+          request.response.statusCode = 410;
+          response = {
+            'error': {
+              'code': 'BANK_CONNECTION_REMOVED',
+              'message': 'This bank was already disconnected.',
+            },
+          };
         } else {
           ids.add(id);
           response = preview(id);
@@ -156,10 +170,19 @@ class _RecoveryBackend {
           };
         } else {
           ids.remove(id);
+          removalReceipts.putIfAbsent(id, () => ['session-' + id]);
+          removedSessions.addAll(removalReceipts[id]!);
+          if (droppedDisconnectReplies.remove(id)) {
+            final socket = await request.response.detachSocket(
+              writeHeaders: false,
+            );
+            socket.destroy();
+            return;
+          }
           response = {
             'disconnected': true,
             'connectionId': wrongDisconnectAck ? 'wrong-bank' : id,
-            'removedSessionIds': ['session-' + id],
+            'removedSessionIds': removalReceipts[id],
           };
         }
       } else if (path.startsWith('/v1/connections/') &&
@@ -239,9 +262,11 @@ void main() {
     backend.nextId = id;
     await controller.beginBankLink();
     final preview = (await controller.completeBankLink())!;
-    await controller.confirmBankConnection(
-      preview.accounts.map((a) => a.accountKey).toSet(),
-    );
+    final keys = preview.accounts.map((a) => a.accountKey).toSet();
+    // Fixtures deliberately represent separate accounts with the same generic
+    // names. Exercise the explicit user acknowledgment, never a global bypass.
+    final review = await controller.reviewBankImport(keys);
+    await controller.confirmBankConnection(keys, duplicateReview: review);
   }
 
   Future<void> reopen({int minutes = 20}) async {
@@ -567,15 +592,228 @@ void main() {
       expect(vault.values, settings);
       final preview = (await controller.completeBankLink())!;
       expect(preview.connectionId, 'bank-c');
-      await controller.confirmBankConnection(
-        preview.accounts.map((a) => a.accountKey).toSet(),
-      );
+      final keys = preview.accounts.map((a) => a.accountKey).toSet();
+      final review = await controller.reviewBankImport(keys);
+      await controller.confirmBankConnection(keys, duplicateReview: review);
       expect(controller.bankConnections.map((b) => b.connectionId).toSet(), {
         'bank-b',
         'bank-c',
       });
     },
   );
+
+  test('lost disconnect reply retries matching pending cleanup without changing another bank', () async {
+    await link('bank-a');
+    await link('bank-b');
+    await controller.beginBankReconnect('bank-a');
+    backend.droppedDisconnectReplies.add('bank-a');
+    await expectLater(
+      controller.disconnectBankConnection('bank-a'),
+      throwsA(isA<BankConnectionException>()),
+    );
+    expect(controller.hasPendingBankConnection, true);
+    expect(backend.ids, {'bank-b'});
+    expect(controller.accounts, hasLength(4));
+    await controller.disconnectBankConnection('bank-a');
+    expect(controller.hasPendingBankConnection, false);
+    expect(controller.authorizedBankConnections.keys, ['bank-b']);
+    expect(controller.netWorth.netMinor, -1995000);
+    expect(backend.disconnectRequests, ['bank-a', 'bank-a']);
+  });
+
+  test('restart after lost disconnect reply clears precisely its removed pending setup', () async {
+    await link('bank-a');
+    await link('bank-b');
+    await controller.beginBankReconnect('bank-a');
+    backend.droppedDisconnectReplies.add('bank-a');
+    await expectLater(
+      controller.disconnectBankConnection('bank-a'),
+      throwsA(isA<BankConnectionException>()),
+    );
+    await reopen();
+    expect(controller.hasPendingBankConnection, true);
+    // App startup intentionally restores local state first; main.dart then
+    // starts sync/discovery without making opening the database wait on a bank.
+    expect(controller.bankConnections.single.connectionId, 'bank-b');
+    expect(backend.ids, {'bank-b'});
+    await controller.syncBanks(force: true);
+    expect(controller.authorizedBankConnections.keys, ['bank-b']);
+    await expectLater(
+      controller.completeBankLink(),
+      throwsA(
+        isA<BankConnectionException>().having(
+          (e) => e.code,
+          'code',
+          'BANK_CONNECTION_REMOVED',
+        ),
+      ),
+    );
+    expect(controller.hasPendingBankConnection, false);
+    expect(controller.bankConnections.single.connectionId, 'bank-b');
+    expect(controller.authorizedBankConnections.keys, ['bank-b']);
+    expect(controller.accounts, hasLength(4));
+    expect(controller.entries, hasLength(2));
+    expect(
+      vault.values.values.any((value) => value.contains('session-bank-a')),
+      false,
+    );
+  });
+
+  test('relink after disconnect requires review and failed replacement keeps offline history intact', () async {
+    await link('item-old');
+    final oldAccounts = controller.accounts.map((a) => a.id).toSet();
+    final oldEntries = controller.entries.map((e) => e.id).toSet();
+    await controller.disconnectBankConnection('item-old');
+    backend.nextId = 'item-new';
+    await controller.beginBankLink();
+    final candidate = (await controller.completeBankLink())!;
+    expect(
+      candidate.duplicateConnectionIds,
+      isEmpty,
+    ); // Old remote identity was removed.
+    final keys = candidate.accounts.map((a) => a.accountKey).toSet();
+    await expectLater(
+      controller.confirmBankConnection(keys),
+      throwsA(
+        isA<BankConnectionException>().having(
+          (e) => e.code,
+          'code',
+          'DUPLICATE_REVIEW_REQUIRED',
+        ),
+      ),
+    );
+    expect(controller.netWorth.netMinor, -997500);
+    final review = await controller.reviewBankImport(keys);
+    expect(review!.matches.single.id, 'item-old');
+    expect(review.matches.single.enabled, false);
+    expect(controller.accounts.map((a) => a.id).toSet(), oldAccounts);
+    await controller.reviewBankConnections();
+    final replacement = await controller.previewBankReplacement(
+      'item-old',
+      'item-new',
+    );
+    backend.failedSyncIds.add('item-new');
+    await expectLater(
+      controller.replaceBankConnection('item-old', replacement, keys),
+      throwsA(isA<BankConnectionException>()),
+    );
+    expect(controller.accounts.map((a) => a.id).toSet(), oldAccounts);
+    expect(controller.entries.map((e) => e.id).toSet(), oldEntries);
+    expect(controller.netWorth.netMinor, -997500);
+    expect(controller.bankConnections, isEmpty);
+    expect(controller.hasPendingBankConnection, true);
+    final failed = (await controller.reviewBankConnections()).singleWhere(
+      (r) => r.id == 'item-old',
+    );
+    expect(failed.enabled, false);
+    expect(failed.excluded, false);
+    backend.failedSyncIds.clear();
+    await controller.replaceBankConnection('item-old', replacement, keys);
+    expect(controller.netWorth.netMinor, -997500);
+    expect(controller.entries, hasLength(1));
+    expect(controller.bankConnections.single.connectionId, 'item-new');
+    expect(controller.hasPendingBankConnection, false);
+    await reopen();
+    final old = (await controller.reviewBankConnections()).singleWhere(
+      (r) => r.id == 'item-old',
+    );
+    expect(old.authorizationPresent, false);
+    expect(old.excluded, true);
+    expect(old.savedAccounts.fold<int>(0, (n, a) => n + a.transactionCount), 1);
+    expect(controller.netWorth.netMinor, -997500);
+  });
+
+  test('separate-account acknowledgment binds exact preview, selection and current saved matches', () async {
+    await link('bank-a');
+    backend.nextId = 'bank-b';
+    await controller.beginBankLink();
+    final preview = (await controller.completeBankLink())!;
+    final keys = preview.accounts.map((a) => a.accountKey).toSet();
+    final review = (await controller.reviewBankImport(keys))!;
+    expect(review.matches.single.id, 'bank-a');
+    final forged = BankImportDuplicateReview(
+      connectionId: review.connectionId,
+      matches: review.matches,
+    );
+    await expectLater(
+      controller.confirmBankConnection(keys, duplicateReview: forged),
+      throwsA(isA<BankConnectionException>()),
+    );
+    await expectLater(
+      controller.confirmBankConnection({keys.first}, duplicateReview: review),
+      throwsA(isA<BankConnectionException>()),
+    );
+    // State changed during the confirmation: an old approval cannot override it.
+    await controller.disconnectBankConnection('bank-a');
+    await expectLater(
+      controller.confirmBankConnection(keys, duplicateReview: review),
+      throwsA(isA<BankConnectionException>()),
+    );
+    expect(controller.netWorth.netMinor, -997500);
+    final refreshed = (await controller.reviewBankImport(keys))!;
+    await controller.confirmBankConnection(keys, duplicateReview: refreshed);
+    expect(
+      controller.netWorth.netMinor,
+      -1995000,
+    ); // Explicitly separate accounts.
+    final rows = await controller.reviewBankConnections();
+    expect(rows.every((row) => !row.excluded), true);
+    expect(
+      rows.singleWhere((row) => row.id == 'bank-a').authorizationPresent,
+      false,
+    );
+    expect(controller.hasPendingBankConnection, false);
+  });
+
+  test('disconnect all refuses unresolved authorization before revoking any known bank', () async {
+    await link('bank-a');
+    await link('bank-b');
+    backend.nextId = 'bank-c';
+    await controller.beginBankLink();
+    backend.connectionWarnings = [
+      'An unfinished bank authorization could not be recovered yet.',
+    ];
+    final protectedSettings = Map.of(vault.values);
+    final accountIds = controller.accounts.map((a) => a.id).toSet();
+    final entryIds = controller.entries.map((e) => e.id).toSet();
+    await expectLater(
+      controller.disconnectBank(),
+      throwsA(
+        isA<BankConnectionException>().having(
+          (e) => e.code,
+          'code',
+          'UNRESOLVED_BANK_AUTHORIZATION',
+        ),
+      ),
+    );
+    expect(backend.disconnectRequests, isEmpty);
+    expect(backend.ids, {'bank-a', 'bank-b'});
+    expect(controller.bankConnections.map((b) => b.connectionId).toSet(), {
+      'bank-a',
+      'bank-b',
+    });
+    expect(controller.hasPendingBankConnection, true);
+    expect(vault.values, protectedSettings);
+    expect(controller.accounts.map((a) => a.id).toSet(), accountIds);
+    expect(controller.entries.map((e) => e.id).toSet(), entryIds);
+    // Targeted removal remains available without dropping unrelated setup.
+    await controller.disconnectBankConnection('bank-a');
+    expect(backend.ids, {'bank-b'});
+    expect(controller.hasPendingBankConnection, true);
+    expect(vault.values, protectedSettings);
+    // Once recovery is resolved the established successful all-disconnect path works.
+    backend.connectionWarnings = [];
+    final preview = (await controller.completeBankLink())!;
+    final keys = preview.accounts.map((a) => a.accountKey).toSet();
+    final review = await controller.reviewBankImport(keys);
+    await controller.confirmBankConnection(keys, duplicateReview: review);
+    await controller.disconnectBank();
+    expect(backend.ids, isEmpty);
+    expect(controller.bankConnections, isEmpty);
+    expect(controller.hasPendingBankConnection, false);
+    expect(controller.accounts, hasLength(6));
+    expect(controller.entries, hasLength(3));
+  });
 
   test('individual disconnect clears only its own pending repair', () async {
     await link('bank-a');

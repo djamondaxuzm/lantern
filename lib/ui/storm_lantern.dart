@@ -25,8 +25,9 @@ class _StormLanternState extends State<StormLantern>
   final _motion = LanternMotion();
   final _visual = LanternVisualState();
   final _paint = ValueNotifier<int>(0);
+  final _controls = ValueNotifier<int>(0);
   final _focus = <String, FocusNode>{
-    for (final part in ['handle', 'wick', 'ignition', 'crown'])
+    for (final part in ['handle', 'wick', 'ignition', 'crown', 'glass'])
       part: FocusNode(debugLabel: 'lantern-$part'),
   };
   late final Ticker _ticker;
@@ -34,7 +35,7 @@ class _StormLanternState extends State<StormLantern>
   bool _lit = true, _visible = true, _foreground = true;
   int? _pointer;
   String? _part;
-  Offset? _start;
+  Offset? _start, _lastWipe;
   double _startBrightness = .72, _startWind = .2;
   double _knobRotation = 0, _previousKnobAngle = 0;
   bool _turningKnob = false, _moved = false;
@@ -58,7 +59,10 @@ class _StormLanternState extends State<StormLantern>
     super.didChangeDependencies();
     _visual.reducedMotion = MediaQuery.disableAnimationsOf(context);
     _visible = TickerMode.of(context);
-    if (_reducedMotion) _visual.lightLevel = _lit ? 1 : 0;
+    if (_reducedMotion) {
+      _visual.lightLevel = _lit ? 1 : 0;
+      _visual.smokeAge = double.infinity;
+    }
     if (!_visible) _cancelInteraction();
     _reconcileTicker();
   }
@@ -78,6 +82,7 @@ class _StormLanternState extends State<StormLantern>
         (_lit ||
             _visual.lightLevel > .001 ||
             _visual.wind > 0 ||
+            _visual.hasSmoke ||
             _motion.isMoving);
     if (active && !_ticker.isActive) {
       _lastFrame = null;
@@ -97,6 +102,10 @@ class _StormLanternState extends State<StormLantern>
       1 / 15,
     );
     _visual.elapsed += dt;
+    if (_visual.hasSmoke) {
+      _visual.smokeAge += dt;
+      if (!_visual.hasSmoke) _visual.smokeAge = double.infinity;
+    }
     _motion.advance(dt, _visual.wind, held: _pointer != null);
     final target = _lit ? 1.0 : 0.0;
     _visual.lightLevel +=
@@ -130,6 +139,8 @@ class _StormLanternState extends State<StormLantern>
       height: math.max(crown.height, minimum),
     ).contains(point))
       return 'crown';
+    if (LanternSceneGeometry.glassBounds.deflate(10).contains(point))
+      return 'glass';
     if (const Rect.fromLTRB(180, 62, 385, 556).contains(point)) return 'handle';
     return null;
   }
@@ -141,6 +152,7 @@ class _StormLanternState extends State<StormLantern>
     _pointer = event.pointer;
     _part = part;
     _start = _scenePoint(event.localPosition);
+    _lastWipe = _start;
     _startBrightness = _visual.brightness;
     _startWind = _visual.wind;
     _moved = false;
@@ -154,6 +166,7 @@ class _StormLanternState extends State<StormLantern>
     _visual.activePart = part;
     _focus[part]!.requestFocus();
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
@@ -164,6 +177,9 @@ class _StormLanternState extends State<StormLantern>
     final delta = point - _start!;
     _moved = _moved || delta.distance > 5;
     switch (_part) {
+      case 'glass':
+        _visual.wipeGlass(_lastWipe ?? _start!, point);
+        _lastWipe = point;
       case 'handle':
         final extent = math.max(
           100.0,
@@ -204,6 +220,7 @@ class _StormLanternState extends State<StormLantern>
         if (delta.dy.abs() > 9) _setLit(delta.dy < 0);
     }
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
@@ -221,6 +238,8 @@ class _StormLanternState extends State<StormLantern>
       );
     } else if (!_moved) {
       switch (part) {
+        case 'glass':
+          _visual.wipeGlass(_start!, _start!);
         case 'ignition':
           _setLit(!_lit);
         case 'wick':
@@ -236,9 +255,11 @@ class _StormLanternState extends State<StormLantern>
     _pointer = null;
     _part = null;
     _start = null;
+    _lastWipe = null;
     _velocity = null;
     _visual.activePart = null;
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
@@ -247,26 +268,40 @@ class _StormLanternState extends State<StormLantern>
     _pointer = null;
     _part = null;
     _start = null;
+    _lastWipe = null;
     _velocity = null;
     _visual.activePart = null;
+    _controls.value++;
   }
 
   void _cancel(PointerCancelEvent event) {
     if (event.pointer != _pointer) return;
     _cancelInteraction();
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
   void _setLit(bool value) {
+    if (value == _lit) return;
+    _visual.smokeAge = !value && !_reducedMotion && _visual.lightLevel > .02
+        ? 0
+        : double.infinity;
     _lit = value;
     if (_reducedMotion) _visual.lightLevel = value ? 1 : 0;
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
   void _adjust(String part, double direction) {
     switch (part) {
+      case 'glass':
+        if (direction > 0) {
+          _visual.clearGlass();
+        } else {
+          _visual.mistGlass();
+        }
       case 'wick':
         _visual.brightness = (_visual.brightness + direction * .08).clamp(
           .08,
@@ -284,6 +319,7 @@ class _StormLanternState extends State<StormLantern>
         }
     }
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
@@ -326,6 +362,7 @@ class _StormLanternState extends State<StormLantern>
         _visual.wind = (_visual.wind + change).clamp(0.0, 1.0);
       }
       _paint.value++;
+      _controls.value++;
       _reconcileTicker();
     });
   }
@@ -337,8 +374,11 @@ class _StormLanternState extends State<StormLantern>
     _visual.wind = .2;
     _visual.lightLevel = 1;
     _visual.elapsed = 0;
+    _visual.smokeAge = double.infinity;
+    _visual.mistGlass();
     _lit = true;
     _paint.value++;
+    _controls.value++;
     _reconcileTicker();
   }
 
@@ -347,6 +387,7 @@ class _StormLanternState extends State<StormLantern>
     WidgetsBinding.instance.removeObserver(this);
     _ticker.dispose();
     _paint.dispose();
+    _controls.dispose();
     for (final node in _focus.values) {
       node.dispose();
     }
@@ -428,11 +469,13 @@ class _StormLanternState extends State<StormLantern>
                         if (_visual.hoverPart != part) {
                           _visual.hoverPart = part;
                           _paint.value++;
+                          _controls.value++;
                         }
                       },
                       onExit: (_) {
                         _visual.hoverPart = null;
                         _paint.value++;
+                        _controls.value++;
                       },
                       child: Listener(
                         onPointerDown: _down,
@@ -460,7 +503,19 @@ class _StormLanternState extends State<StormLantern>
                               ),
                               AnimatedBuilder(
                                 animation: _paint,
-                                builder: (_, _) => _accessibleParts(),
+                                builder: (_, child) => Transform.rotate(
+                                  angle: _motion.angle,
+                                  alignment: Alignment.topLeft,
+                                  origin: LanternSceneGeometry.sceneToLocal(
+                                    LanternSceneGeometry.pivot,
+                                    _viewport,
+                                  ),
+                                  child: child,
+                                ),
+                                child: AnimatedBuilder(
+                                  animation: _controls,
+                                  builder: (_, _) => _accessibleParts(),
+                                ),
                               ),
                             ],
                           ),
@@ -475,7 +530,7 @@ class _StormLanternState extends State<StormLantern>
                 child: Column(
                   children: [
                     AnimatedBuilder(
-                      animation: _paint,
+                      animation: _controls,
                       builder: (_, _) => Text(
                         _readout(),
                         textAlign: TextAlign.center,
@@ -488,7 +543,7 @@ class _StormLanternState extends State<StormLantern>
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      'Drag to swing  ·  Turn the wick wheel\nFlick the side lever  ·  Twist the crown for wind',
+                      'Drag handle · Wipe glass · Turn wick\nFlick lever · Twist crown for wind',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Color(0xFF99B0B8),
@@ -524,6 +579,10 @@ class _StormLanternState extends State<StormLantern>
         _visual.hoverPart ??
         _focus.entries.where((entry) => entry.value.hasFocus).firstOrNull?.key;
     return switch (part) {
+      'glass' =>
+        _visual.glassCleared
+            ? 'GLASS CLEAR · Left arrow restores mist'
+            : 'GLASS · Wipe condensation, or press Enter to clear',
       'wick' =>
         'WICK  ${(_visual.brightness * 100).round()}%  ·  Turn, drag or scroll',
       'crown' =>
@@ -543,17 +602,15 @@ class _StormLanternState extends State<StormLantern>
 
   Widget _accessiblePart(String part) {
     final anchor = switch (part) {
+      'glass' => LanternSceneGeometry.glassBounds.center,
       'wick' => LanternSceneGeometry.wickCenter,
       'ignition' => LanternSceneGeometry.ignitionCenter,
       'crown' => LanternSceneGeometry.crownBounds.center,
       _ => const Offset(280, 148),
     };
-    final point = LanternSceneGeometry.sceneToLocal(
-      anchor,
-      _viewport,
-      angle: _motion.angle,
-    );
+    final point = LanternSceneGeometry.sceneToLocal(anchor, _viewport);
     final label = switch (part) {
+      'glass' => 'Glass chimney. Wipe to clear condensation',
       'wick' => 'Wick wheel. Turn to adjust brightness',
       'ignition' => 'Ignition lever',
       'crown' => 'Crown. Twist to adjust wind',
@@ -575,17 +632,25 @@ class _StormLanternState extends State<StormLantern>
             _visual.focusPart = null;
           }
           _paint.value++;
+          _controls.value++;
         },
         child: Semantics(
           key: ValueKey('lantern-part-$part'),
           label: label,
           value: switch (part) {
+            'glass' =>
+              _visual.glassCleared
+                  ? 'Clear'
+                  : _visual.glassWipeCount > 0
+                  ? 'Partly clear'
+                  : 'Misted',
             'wick' => '${(_visual.brightness * 100).round()}%',
             'crown' => '${(_visual.wind * 100).round()}%',
             'ignition' => _lit ? 'Lit' : 'Unlit',
             _ => 'Swing',
           },
           increasedValue: switch (part) {
+            'glass' => 'Clear',
             'wick' =>
               '${((_visual.brightness + .08).clamp(.08, 1.0) * 100).round()}%',
             'crown' =>
@@ -594,6 +659,7 @@ class _StormLanternState extends State<StormLantern>
             _ => null,
           },
           decreasedValue: switch (part) {
+            'glass' => 'Misted',
             'wick' =>
               '${((_visual.brightness - .08).clamp(.08, 1.0) * 100).round()}%',
             'crown' =>
@@ -601,7 +667,7 @@ class _StormLanternState extends State<StormLantern>
             'handle' => 'Swing left',
             _ => null,
           },
-          button: part == 'ignition',
+          button: part == 'ignition' || part == 'glass',
           toggled: part == 'ignition' ? _lit : null,
           onTap: () {
             if (part == 'ignition') {

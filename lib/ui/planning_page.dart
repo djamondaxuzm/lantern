@@ -6,6 +6,7 @@ import '../app_controller.dart';
 import '../domain/models.dart';
 import '../domain/schedule_models.dart';
 import 'bank_connection_panel.dart';
+import 'cash_scenario_dialog.dart';
 import 'entry_dialogs.dart';
 import 'ui_components.dart';
 
@@ -126,13 +127,33 @@ class _PlanningPageState extends State<PlanningPage> {
               onSelectionChanged: (values) =>
                   setState(() => _days = values.single),
             ),
-            FilledButton.icon(
-              key: const ValueKey('add-plan'),
-              onPressed: c.saving || c.loading || liquid.isEmpty
-                  ? null
-                  : () => showScheduledItemDialog(context, c),
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add plan'),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('try-cash-scenario'),
+                  onPressed: c.saving || c.loading || liquid.isEmpty
+                      ? null
+                      : () => showCashScenarioDialog(
+                          context,
+                          accounts: c.accounts,
+                          plans: c.scheduledItems,
+                          asOf: c.now,
+                          initialDays: _days,
+                        ),
+                  icon: const Icon(Icons.science_outlined, size: 18),
+                  label: const Text('Try a what-if'),
+                ),
+                FilledButton.icon(
+                  key: const ValueKey('add-plan'),
+                  onPressed: c.saving || c.loading || liquid.isEmpty
+                      ? null
+                      : () => showScheduledItemDialog(context, c),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add plan'),
+                ),
+              ],
             ),
           ],
         ),

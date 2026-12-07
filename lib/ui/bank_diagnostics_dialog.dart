@@ -36,8 +36,13 @@ Future<void> showBankDiagnosticsDialog(
             context: context,
             builder: (_) => BankAccountPicker(
               preview: preview,
-              onConfirm: (keys, kinds) =>
-                  controller.confirmBankConnection(keys, accountKinds: kinds),
+              onConfirm: (keys, kinds) => confirmReviewedBankImport(
+                context,
+                controller,
+                preview,
+                keys,
+                kinds,
+              ),
               errorMessage: () => controller.bankSyncError,
               isSandbox: controller.bankEnvironment == 'sandbox',
               wasConnectionSaved: () =>

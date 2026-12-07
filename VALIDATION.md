@@ -1,8 +1,75 @@
-# Verification status — December 4–6, 2026
+# Verification status - December 4-7, 2026
 
 Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements below
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
+
+## 0.5.2 bank controls, planning and performance - December 7, 2026
+
+The complete WSL official Dart/Flutter MCP run passed **408 tests, zero failures,
+five Windows-specific skips**, with clean lib/test analysis. The final native
+Windows focused run passed **35 tests, zero failures or skips**, covering
+protected storage, managed connector lifecycle, bank recovery, scoped allocation
+queries and bounded HTTP responses. The complete connector suite using the
+bundled Windows Node 24.23.0 passed **108 tests**; the WSL connector run passed 107.
+
+The Windows release storage probe passed with a clean exit: actual DPAPI
+round-trip in an isolated synthetic profile, pinned legacy storage path and
+shared vault lock, SQLCipher, schema-v8 reopening, an exact 8,766-cent balance,
+and complete temporary-fixture cleanup. A loaded-module audit confirmed all
+three Microsoft C++ runtimes and SQLCipher came from the probe folder, with no
+loaded vanilla SQLite. The report-mode development probe now exits itself after
+writing its completed result; MCP inspection mode remains available separately.
+
+Coverage added in this pass includes:
+
+- Targeted disconnect, incorrect acknowledgments, retry after a lost HTTP
+  response, encrypted-vault reopening and cleanup after app restart. Other banks,
+  saved balances and transaction/classification identities remain intact.
+- Relinking disconnected saved accounts, atomic replacement rollback, and
+  one-use separate-account confirmations bound to the reviewed selection.
+  Canceling that review keeps the picker open. Unresolved global-disconnect
+  recovery preserves both pending setup and known authorizations.
+- Read-only missing-account diagnostics: strict response identity/counts,
+  incomplete versus empty results, redacted support fields and explicit
+  follow-up account selection without automatic reauthorization.
+- Search/refresh/pagination races, workspace changes and midnight rollover.
+  Search retains valid overview/goals/insights and does not run unrelated reads.
+- Exact equivalence between scoped and canonical allocations, including invalid
+  or stale splits, refunds, pending/review flags, retired rows, excluded duplicate
+  accounts, date/account filters and category detail pagination.
+- Exact 32 MiB HTTP body limits, retry after oversized responses, multibyte text
+  and malformed UTF-8 rejection.
+- Temporary 30/90/180-day cash scenarios: one-account scope, recurrence/skips,
+  exact bounded amounts, day-end cash buffers, editing/refunds/reset/discard,
+  responsive layouts and chart pointer/date alignment. No scenario writes data.
+- Direct glass wiping, ignition/extinguishing effects, rotated hit regions,
+  keyboard/accessibility controls, pause/idle/reduced-motion behavior and
+  continuous rain drift. Six cache-refinement image comparisons were identical.
+
+All financial fixtures and bank providers were synthetic. No personal database
+or live bank credentials were opened. The one-time Monterey diagnostic still
+requires the owner's explicit authorization; no exact upstream loan-availability
+cause or successful real loan sync is claimed. No new paid Plaid product,
+database migration, shared cloud service or dependency was introduced.
+Removal receipts are bounded additive metadata inside the existing encrypted
+connector vault; old vaults remain compatible.
+
+Measured repository, byte-buffer and lantern workloads are documented with
+before/after values and limitations in [PERFORMANCE.md](PERFORMANCE.md).
+Short-range reports improve substantially; broad reports retain the original
+path. A paired broad SQL sample was 4.2% slower, and no universal speedup is
+claimed. Headless drawing-command measurements are not Windows GPU/FPS results.
+
+Evidence in outputs/validation: dart-mcp-wsl-v052-final.json,
+dart-mcp-windows-v052-final.json, backend-windows-v052.log,
+portable-runtime-probe-v052-final.json, windows-runtime-modules-v052.json,
+dart-mcp-bank-relink-final.json, dart-mcp-allocation-final.json,
+dart-mcp-buffer-rollover-scenario.json and the named performance receipts.
+Consumer ZIP/runtime integrity is recorded separately in consumer-package-v052.json.
+
+This remains a Windows preview. Mobile devices, clean second-PC installation,
+release signing and actual institution access were not newly verified.
 
 ## 0.5.1 physical lantern controls — December 7, 2026
 

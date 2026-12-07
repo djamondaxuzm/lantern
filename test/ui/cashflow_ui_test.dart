@@ -104,6 +104,12 @@ void main() {
         }
         if (page == 'Planning') {
           await _capture(tester, 'planning-${size.width.toInt()}.png');
+          await tester.tap(find.byKey(const ValueKey('try-cash-scenario')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('scenario-close')), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.byKey(const ValueKey('scenario-close')));
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('add-plan')));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);

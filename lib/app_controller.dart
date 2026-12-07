@@ -12,6 +12,7 @@ import 'domain/bank_models.dart';
 import 'domain/budget_models.dart';
 import 'domain/bank_connection_preview.dart';
 import 'domain/bank_connection_review.dart';
+import 'domain/bank_import_duplicate_review.dart';
 import 'domain/bank_connection_diagnostics.dart';
 import 'domain/csv_models.dart';
 import 'domain/schedule_models.dart';
@@ -59,6 +60,13 @@ class AppController extends ChangeNotifier {
   Map<String, dynamic>? _backendConfig;
   String? _pendingBankSession;
   BankConnectionPreview? _bankPreview;
+  ({
+    BankConnectionPreview preview,
+    Set<String> keys,
+    String signature,
+    BankImportDuplicateReview review,
+  })?
+  _bankImportReview;
   List<String> _recoverableBankIds = [];
   List<BankConnectionReview> _connectionReview = [];
   List<BankSyncState> _bankStates = [];
@@ -102,6 +110,8 @@ class AppController extends ChangeNotifier {
   }
 
   int _generation = 0;
+  int _entriesGeneration = 0;
+  DateTime? _lastRefreshDay;
   bool _disposed = false;
   bool _closed = false;
   Future<void>? _closeFuture;
@@ -109,6 +119,7 @@ class AppController extends ChangeNotifier {
   bool loading = false;
   bool saving = false;
   bool loadingMore = false;
+  bool searching = false;
   String? error;
   ReportPeriod period = ReportPeriod.last30Days;
   String? accountId;
@@ -206,9 +217,14 @@ class AppController extends ChangeNotifier {
     required String directory,
     bool? demo,
     DateTime? now,
+    DateTime Function()? clock,
     SecureVault? vault,
     ManagedBankService? localBankService,
   }) async {
+    if (now != null && clock != null) {
+      throw ArgumentError('Provide either a fixed time or a clock, not both.');
+    }
+    final currentTime = clock ?? (now == null ? DateTime.now : () => now);
     await Directory(directory).create(recursive: true);
     final preferences = File(p.join(directory, 'preferences.json'));
     var sample = true;
@@ -290,12 +306,12 @@ class AppController extends ChangeNotifier {
       key.fillRange(0, key.length, 0);
     }
     try {
-      if (sample) await repository.seedDemo(now ?? DateTime.now());
+      if (sample) await repository.seedDemo(currentTime());
       final controller = AppController._(
         directory,
         repository,
         sample,
-        now == null ? DateTime.now : () => now,
+        currentTime,
         secureVault,
         localBankService,
       );
@@ -329,7 +345,11 @@ class AppController extends ChangeNotifier {
   Future<void> refresh({bool captureSnapshot = false}) async {
     if (_closed) return;
     final generation = ++_generation;
+    final entryGeneration = ++_entriesGeneration;
+    final refreshDay = calendarDate(now);
+    final filterAccount = accountId, filterSearch = search;
     final repository = _repository;
+    searching = false;
     loading = true;
     loadingMore = false;
     error = null;
@@ -364,8 +384,12 @@ class AppController extends ChangeNotifier {
         return;
       final results = await Future.wait<Object>([
         repository.getAccounts(),
-        repository.report(range, accountId: accountId),
-        repository.transactions(range, accountId: accountId, search: search),
+        repository.report(range, accountId: filterAccount),
+        repository.transactions(
+          range,
+          accountId: filterAccount,
+          search: filterSearch,
+        ),
         repository.getBankSyncStates(),
         repository.listScheduledItems(),
         repository.listCategoryRules(),
@@ -373,9 +397,12 @@ class AppController extends ChangeNotifier {
       if (_closed || generation != _generation) return;
       accounts = List.unmodifiable(results[0] as List<Account>);
       report = results[1] as CashflowReport;
-      final page = results[2] as LedgerPage;
-      entries = List.unmodifiable(page.entries);
-      hasMore = page.hasMore;
+      _lastRefreshDay = refreshDay;
+      if (entryGeneration == _entriesGeneration) {
+        final page = results[2] as LedgerPage;
+        entries = List.unmodifiable(page.entries);
+        hasMore = page.hasMore;
+      }
       _bankStates = List.unmodifiable(results[3] as List<BankSyncState>);
       scheduledItems = List.unmodifiable(results[4] as List<ScheduledItem>);
       categoryRules = List.unmodifiable(results[5] as List<CategoryRule>);
@@ -395,8 +422,11 @@ class AppController extends ChangeNotifier {
         error = _message(exception);
         // Never present a previous filter's figures as the failed query's data.
         report = const CashflowReport();
-        entries = const [];
-        hasMore = false;
+        _lastRefreshDay = null;
+        if (entryGeneration == _entriesGeneration) {
+          entries = const [];
+          hasMore = false;
+        }
         insights = null;
         insightsLoading = false;
         insightsError = _message(exception);
@@ -425,31 +455,85 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
+  bool _currentEntriesRequest(
+    int view,
+    int query,
+    FinanceRepository repository,
+  ) =>
+      !_closed &&
+      view == _generation &&
+      query == _entriesGeneration &&
+      identical(repository, _repository);
+
   Future<void> setSearch(String value) async {
-    if (search == value.trim()) return;
+    if (_closed || search == value.trim()) return;
     search = value.trim();
-    await refresh();
+    // Date rollover can change report ranges and monthly goals. Keep the
+    // ordinary full refresh for that boundary, not for each search keystroke.
+    if (_lastRefreshDay != calendarDate(now)) {
+      await refresh();
+      return;
+    }
+    final view = _generation, query = ++_entriesGeneration;
+    final repository = _repository;
+    final range = DateRange.forPeriod(period, now);
+    final filterAccount = accountId, filterSearch = search;
+    searching = true;
+    loadingMore = false;
+    entries = const [];
+    hasMore = false;
+    error = null;
+    _notify();
+    try {
+      final page = await repository.transactions(
+        range,
+        accountId: filterAccount,
+        search: filterSearch,
+      );
+      if (!_currentEntriesRequest(view, query, repository)) return;
+      entries = List.unmodifiable(page.entries);
+      hasMore = page.hasMore;
+    } catch (exception) {
+      if (_currentEntriesRequest(view, query, repository)) {
+        error = _message(exception);
+        entries = const [];
+        hasMore = false;
+      }
+    } finally {
+      if (_currentEntriesRequest(view, query, repository)) {
+        searching = false;
+        _notify();
+      }
+    }
   }
 
   Future<void> loadMore() async {
-    if (_closed || loading || loadingMore || !hasMore) return;
-    final generation = _generation;
+    if (_closed || loading || searching || loadingMore || !hasMore) return;
+    // A page offset belongs to one date window. Rebase after midnight rather
+    // than appending a shifted window to yesterday's first page.
+    if (_lastRefreshDay != calendarDate(now)) {
+      await refresh();
+      return;
+    }
+    final view = _generation, query = _entriesGeneration;
+    final repository = _repository;
     loadingMore = true;
     _notify();
     try {
-      final page = await _repository.transactions(
+      final page = await repository.transactions(
         DateRange.forPeriod(period, now),
         accountId: accountId,
         search: search,
         offset: entries.length,
       );
-      if (_closed || generation != _generation) return;
+      if (!_currentEntriesRequest(view, query, repository)) return;
       entries = List.unmodifiable([...entries, ...page.entries]);
       hasMore = page.hasMore;
     } catch (exception) {
-      if (!_closed && generation == _generation) error = _message(exception);
+      if (_currentEntriesRequest(view, query, repository))
+        error = _message(exception);
     } finally {
-      if (!_closed && generation == _generation) {
+      if (_currentEntriesRequest(view, query, repository)) {
         loadingMore = false;
         _notify();
       }
@@ -1003,6 +1087,9 @@ class AppController extends ChangeNotifier {
 
   void _clearWorkspaceView() {
     ++_generation;
+    ++_entriesGeneration;
+    _lastRefreshDay = null;
+    searching = false;
     accountId = null;
     search = '';
     accounts = const [];
@@ -1026,6 +1113,7 @@ class AppController extends ChangeNotifier {
     _bankStates = [];
     _authorizedBankIds = {};
     _connectionReview = [];
+    _bankImportReview = null;
     bankSyncError = null;
     syncWarnings = [];
   }
@@ -1599,7 +1687,6 @@ class AppController extends ChangeNotifier {
         previous.isEmpty ||
         replacement.isEmpty ||
         previous.single.excluded ||
-        !previous.single.enabled ||
         previous.single.savedAccounts.isEmpty ||
         !previous.single.duplicateConnectionIds.contains(replacementId) ||
         replacement.single.excluded ||
@@ -1755,7 +1842,28 @@ class AppController extends ChangeNotifier {
     if (_bankPreview != null) return _bankPreview;
     BankConnectionPreview? result;
     if (_pendingBankSession != null) {
-      result = await _backend!.completeLink(_pendingBankSession!);
+      try {
+        result = await _backend!.completeLink(_pendingBankSession!);
+      } on BankConnectionException catch (error) {
+        if (error.code != 'BANK_CONNECTION_REMOVED') rethrow;
+        // A durable removal receipt proves this precise pending session belonged
+        // to a removed Item, including after a lost DELETE reply or app restart.
+        try {
+          await _persistBankSession(null);
+        } catch (_) {
+          throw const BankConnectionException(
+            'This bank was already disconnected, but unfinished setup could not be cleared from secure storage. Resolve the secure-storage problem and choose Cancel unfinished setup.',
+            code: 'BANK_REMOVED_SETUP_CLEANUP_PENDING',
+          );
+        }
+        _bankPreview = null;
+        _bankImportReview = null;
+        await _discoverConnections();
+        throw const BankConnectionException(
+          'This bank was already disconnected. Its unfinished setup has now been cleared; saved history and your other banks are unchanged.',
+          code: 'BANK_CONNECTION_REMOVED',
+        );
+      }
     } else {
       await _discoverConnections();
       if (_recoverableBankIds.isNotEmpty)
@@ -1767,9 +1875,98 @@ class AppController extends ChangeNotifier {
     return result;
   });
 
+  Future<List<BankStoredConnection>> _bankImportMatches(
+    BankConnectionPreview preview,
+    Set<String> accountKeys,
+  ) async {
+    final saved = await _repository.getStoredBankConnections();
+    // Updating the selection of the very same already-imported Item is not a
+    // new copy. An excluded Item still requires the explicit Restore workflow.
+    if (saved.any(
+      (row) =>
+          row.id == preview.connectionId &&
+          !row.excluded &&
+          row.accounts.isNotEmpty,
+    ))
+      return const [];
+    final selected = preview.accounts.where(
+      (account) => accountKeys.contains(account.accountKey),
+    );
+    String normalize(String value) => value.trim().toLowerCase();
+    bool named(String value) =>
+        value.isNotEmpty &&
+        value != 'connected bank' &&
+        value != 'saved bank connection';
+    return saved.where((row) {
+      if (row.id == preview.connectionId || row.excluded) return false;
+      if (preview.duplicateConnectionIds.contains(row.id) &&
+          (row.enabled || row.accounts.isNotEmpty))
+        return true;
+      final institution = normalize(row.institution);
+      if (!named(institution) || row.accounts.isEmpty) return false;
+      final names =
+          row.accounts.map((account) => normalize(account.name)).toSet()
+            ..remove('');
+      return selected.any(
+        (account) =>
+            normalize(account.institution) == institution &&
+            names.contains(normalize(account.name)),
+      );
+    }).toList()..sort((a, b) => a.id.compareTo(b.id));
+  }
+
+  String _bankImportSignature(List<BankStoredConnection> matches) => jsonEncode(
+    matches
+        .map(
+          (row) => [
+            row.id,
+            row.institution,
+            row.enabled,
+            row.excluded,
+            (row.accounts.map((account) => [account.id, account.name]).toList()
+              ..sort((a, b) => a.first.compareTo(b.first))),
+          ],
+        )
+        .toList(),
+  );
+
+  /// Returns a one-use, in-memory review for this preview and exact selection.
+  /// Matching generic names only require human review; they never auto-exclude.
+  Future<BankImportDuplicateReview?> reviewBankImport(
+    Set<String> accountKeys,
+  ) => _runBank(() async {
+    _bankImportReview = null;
+    final preview = _bankPreview;
+    if (preview == null ||
+        accountKeys.isEmpty ||
+        !preview.accounts
+            .map((a) => a.accountKey)
+            .toSet()
+            .containsAll(accountKeys)) {
+      throw const BankConnectionException(
+        'Load and select the authorized accounts first.',
+      );
+    }
+    final matches = await _bankImportMatches(preview, accountKeys);
+    _requirePersonal();
+    if (matches.isEmpty) return null;
+    final review = BankImportDuplicateReview(
+      connectionId: preview.connectionId,
+      matches: matches,
+    );
+    _bankImportReview = (
+      preview: preview,
+      keys: Set.unmodifiable(accountKeys),
+      signature: _bankImportSignature(matches),
+      review: review,
+    );
+    return review;
+  });
+
   Future<void> confirmBankConnection(
     Set<String> accountKeys, {
     Map<String, AccountKind> accountKinds = const {},
+    BankImportDuplicateReview? duplicateReview,
   }) => _runBank(() async {
     final preview = _bankPreview;
     if (preview == null || _backend == null)
@@ -1785,22 +1982,21 @@ class AppController extends ChangeNotifier {
         'Select at least one supported account.',
       );
     await _verifyBackend();
-    final states = await _repository.getBankSyncStates();
-    final alreadyIncluded = states.any(
-      (s) => s.connectionId == preview.connectionId && s.enabled && !s.excluded,
-    );
-    if (!alreadyIncluded &&
-        states.any(
-          (s) =>
-              s.enabled &&
-              !s.excluded &&
-              preview.duplicateConnectionIds.contains(s.connectionId),
-        )) {
+    final matches = await _bankImportMatches(preview, accountKeys);
+    final binding = _bankImportReview;
+    if (matches.isNotEmpty &&
+        (binding == null ||
+            !identical(duplicateReview, binding.review) ||
+            !identical(preview, binding.preview) ||
+            !setEquals(accountKeys, binding.keys) ||
+            _bankImportSignature(matches) != binding.signature)) {
       throw const BankConnectionException(
-        'These accounts match a saved bank connection. Cancel this setup and open Manage bank connections to review the duplicates or repair the existing connection. No duplicate balances were imported.',
+        'These accounts may match saved bank accounts that still count in your totals, including disconnected banks. Review the matches and confirm they are separate accounts, or use Manage bank connections to replace the saved connection. Nothing new was imported.',
         code: 'DUPLICATE_REVIEW_REQUIRED',
       );
     }
+    // An acknowledgment cannot become a persistent or reusable duplicate bypass.
+    _bankImportReview = null;
     await _repository.saveBankConnectionSelection(
       preview.connectionId,
       accountKeys: accountKeys,
@@ -1980,6 +2176,12 @@ class AppController extends ChangeNotifier {
     await _verifyBackend();
     try {
       final remoteIds = await _backend!.connections();
+      if (_backend!.connectionWarnings.isNotEmpty) {
+        throw const BankConnectionException(
+          'Some unfinished bank authorization could not be checked. No banks were disconnected and the setup was kept. Complete or cancel the unfinished setup and retry; if recovery is still unresolved, disconnect the listed banks individually.',
+          code: 'UNRESOLVED_BANK_AUTHORIZATION',
+        );
+      }
       for (final id in remoteIds) {
         await _backend!.disconnect(id);
         _requirePersonal();

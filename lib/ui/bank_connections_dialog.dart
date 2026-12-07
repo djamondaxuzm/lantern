@@ -198,7 +198,6 @@ class _BankConnectionsDialogState extends State<BankConnectionsDialog> {
 
   List<BankConnectionReview> _replacements(BankConnectionReview connection) =>
       widget.replace == null ||
-          !connection.enabled ||
           connection.excluded ||
           connection.savedAccounts.isEmpty
       ? const []

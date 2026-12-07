@@ -155,7 +155,7 @@ class _CashflowHomeState extends State<CashflowHome> {
                   child: Column(
                     children: [
                       if (!desktop) _mobileBrand(),
-                      if (c.loading)
+                      if (c.loading || c.searching)
                         const LinearProgressIndicator(
                           minHeight: 2,
                           color: teal,
@@ -211,6 +211,7 @@ class _CashflowHomeState extends State<CashflowHome> {
                               ),
                               if (_page == 1 &&
                                   !c.loading &&
+                                  !c.searching &&
                                   c.entries.isNotEmpty)
                                 SliverPadding(
                                   padding: EdgeInsets.symmetric(
@@ -305,13 +306,19 @@ class _CashflowHomeState extends State<CashflowHome> {
                                     ),
                                   ),
                                 ),
-                              if (_page == 1 && !c.loading && c.hasMore)
+                              if (_page == 1 &&
+                                  !c.loading &&
+                                  !c.searching &&
+                                  c.hasMore)
                                 SliverToBoxAdapter(
                                   child: Padding(
                                     padding: const EdgeInsets.all(22),
                                     child: Center(
                                       child: OutlinedButton.icon(
-                                        onPressed: c.loadingMore || c.loading
+                                        onPressed:
+                                            c.loadingMore ||
+                                                c.loading ||
+                                                c.searching
                                             ? null
                                             : c.loadMore,
                                         icon: c.loadingMore
@@ -1310,7 +1317,7 @@ class _CashflowHomeState extends State<CashflowHome> {
       _reviewNotice(),
       const SizedBox(height: 16),
     ],
-    if (c.loading)
+    if (c.loading || c.searching)
       _loadingView()
     else ...[
       Text(

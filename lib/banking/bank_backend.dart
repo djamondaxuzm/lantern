@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import '../domain/bank_connection_diagnostics.dart';
 import '../domain/bank_connection_preview.dart';
@@ -115,7 +116,9 @@ class BankBackend {
           );
           throw _statusError(response.statusCode);
         }
-        final chunks = <int>[];
+        // A typed byte buffer avoids one machine-word slot per response byte.
+        // Keep the same cap even for chunked or misleading Content-Length data.
+        final chunks = BytesBuilder();
         while (await more) {
           final bytes = responseBytes!.current;
           if (chunks.length + bytes.length > 32 * 1024 * 1024) {
@@ -123,12 +126,12 @@ class BankBackend {
               'The bank response is too large. Nothing was imported.',
             );
           }
-          chunks.addAll(bytes);
+          chunks.add(bytes);
           more = responseBytes!.moveNext();
         }
         dynamic payload;
         try {
-          payload = await _decodeBankJson(chunks);
+          payload = await _decodeBankJson(chunks.takeBytes());
           if (payload is! Map<String, dynamic>) throw const FormatException();
         } on FormatException {
           if (response.statusCode != 200)
@@ -409,8 +412,14 @@ class BankBackend {
 }
 
 // Top-level helpers keep socket/client closure contexts out of isolate messages.
-Future<dynamic> _decodeBankJson(List<int> bytes) =>
-    Isolate.run(() => jsonDecode(utf8.decode(bytes)));
+Future<dynamic> _decodeBankJson(Uint8List bytes) {
+  // Transfer the bounded raw body to the decoder without a second generic-list
+  // copy into the worker. JSON parsing remains off the UI isolate.
+  final transferable = TransferableTypedData.fromList([bytes]);
+  return Isolate.run(
+    () => jsonDecode(utf8.decode(transferable.materialize().asUint8List())),
+  );
+}
 
 Future<BankSyncBatch> _decodeBankBatch(
   Map<String, dynamic> value,

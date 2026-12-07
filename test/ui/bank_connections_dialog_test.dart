@@ -654,47 +654,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'replacement review requires a choice and keeps unique history warning visible',
-    (tester) async {
-      final calls = <List<String>>[];
-      await openDialog(
-        tester,
-        size: const Size(390, 844),
-        load: () async => [
-          connection(error: 'The old authorization is no longer valid.'),
-          BankConnectionReview(
-            id: 'new',
-            authorizationPresent: true,
-            institution: 'Monterey Credit Union',
-            accounts: connection(id: 'new', currentAccounts: true).accounts,
-            duplicateConnectionIds: const ['old'],
-          ),
-        ],
-        replace: (oldId, newId) async => calls.add([oldId, newId]),
-      );
-      await tapKey(tester, 'replace-bank-old');
-      final confirm = find.byKey(
-        const ValueKey('confirm-bank-replacement-review'),
-      );
-      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
-      expect(
-        find.textContaining('History is not merged or moved'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(calls, isEmpty);
-      await tapKey(tester, 'replace-bank-old');
-      await tapKey(tester, 'bank-replacement-choice');
-      await tester.tap(find.text('Monterey Credit Union · Connection 2').last);
-      await tester.pumpAndSettle();
-      await tapKey(tester, 'confirm-bank-replacement-review');
-      expect(calls, [
-        ['old', 'new'],
-      ]);
-      expect(find.byType(BankConnectionsDialog), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  for (final disconnected in [false, true]) {
+    testWidgets(
+      'replacement review requires a choice with disconnected=$disconnected',
+      (tester) async {
+        final calls = <List<String>>[];
+        await openDialog(
+          tester,
+          size: const Size(390, 844),
+          load: () async => [
+            connection(
+              error: 'The old authorization is no longer valid.',
+              enabled: !disconnected,
+              authorizationPresent: !disconnected,
+            ),
+            BankConnectionReview(
+              id: 'new',
+              authorizationPresent: true,
+              institution: 'Monterey Credit Union',
+              accounts: connection(id: 'new', currentAccounts: true).accounts,
+              duplicateConnectionIds: const ['old'],
+            ),
+          ],
+          replace: (oldId, newId) async => calls.add([oldId, newId]),
+        );
+        await tapKey(tester, 'replace-bank-old');
+        final confirm = find.byKey(
+          const ValueKey('confirm-bank-replacement-review'),
+        );
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        expect(
+          find.textContaining('History is not merged or moved'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(calls, isEmpty);
+        await tapKey(tester, 'replace-bank-old');
+        await tapKey(tester, 'bank-replacement-choice');
+        await tester.tap(
+          find.text('Monterey Credit Union · Connection 2').last,
+        );
+        await tester.pumpAndSettle();
+        await tapKey(tester, 'confirm-bank-replacement-review');
+        expect(calls, [
+          ['old', 'new'],
+        ]);
+        expect(find.byType(BankConnectionsDialog), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

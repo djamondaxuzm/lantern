@@ -27,7 +27,8 @@ Lantern is a personal cash-flow tracker for understanding your accounts, spendin
 | Review possible recurring charges, paychecks, and price changes. | Apply merchant category rules and undo supported changes when safe. |
 | Set monthly category limits and see progress. | Correct bank categories and create reviewed merchant rules. |
 | View spending as a category donut over 1, 3, or 6 months. | Review duplicate connections without deleting history. |
-| Plan bills/paychecks and estimate cash over 30 or 90 days. | Make portable encrypted backups or enable local backup rotation. |
+| Plan bills/paychecks and try 30/90/180-day cash scenarios. | Keep hypothetical purchases separate from real records. |
+| Inspect missing bank accounts and disconnect an individual bank. | Preserve saved history and make encrypted local backups. |
 
 Plans and detected patterns never create real transactions automatically. Historical charts do not invent values from before Lantern recorded them. Money is stored in integer cents; the current version supports **USD**.
 
@@ -72,7 +73,8 @@ The Windows package bundles the Node runtime used by its local bank connector. S
 | [Bank setup](BANK_SETUP.md) | Optional private Plaid backend and connection flow. |
 | [Development setup](DEVELOPING.md) | Prepare a checkout and run contributor checks. |
 | [Architecture](IMPLEMENTATION.md) | Application layers, data flow, and storage versions. |
-| [Validation](VALIDATION.md) | Tests, measured performance, and verification limits. |
+| [Validation](VALIDATION.md) | Tests and verification limits. |
+| [Performance](PERFORMANCE.md) | Reproducible report/search measurements and their limits. |
 | [Security](SECURITY.md) | Encryption, credentials, backups, and recovery. |
 | [Development MCP tools](MCP.md) | Synthetic-fixture and Dart/Flutter verification tools. |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | Native dependencies and license texts. |

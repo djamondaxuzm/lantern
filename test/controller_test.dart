@@ -11,13 +11,15 @@ void main() {
   late AppController controller;
   late TestVault vault;
   final today = DateTime(2026, 12, 4);
+  late DateTime currentNow;
 
   setUp(() async {
+    currentNow = today;
     directory = await Directory.systemTemp.createTemp('cashflow-controller-');
     vault = TestVault();
     controller = await AppController.open(
       directory: directory.path,
-      now: today,
+      clock: () => currentNow,
       vault: vault,
     );
   });
@@ -103,6 +105,161 @@ void main() {
       expect(controller.entries.single.payee, 'Today');
       expect(controller.report.expenseMinor, 100);
       expect(controller.loading, isFalse);
+    },
+  );
+
+  test('search preserves overview, goals and insights while replacing only entries', () async {
+    controller.retainInsights();
+    await controller.loadInsights();
+    final accounts = controller.accounts;
+    final report = controller.report;
+    final goals = controller.spendingGoals;
+    final insights = controller.insights;
+    final wanted = controller.entries.first.payee;
+    await controller.setSearch(wanted);
+    expect(controller.entries, isNotEmpty);
+    expect(
+      controller.entries.every(
+        (entry) =>
+            entry.payee.toLowerCase().contains(wanted.toLowerCase()) ||
+            entry.category.toLowerCase().contains(wanted.toLowerCase()) ||
+            entry.note.toLowerCase().contains(wanted.toLowerCase()),
+      ),
+      isTrue,
+    );
+    expect(identical(controller.accounts, accounts), isTrue);
+    expect(identical(controller.report, report), isTrue);
+    expect(identical(controller.spendingGoals, goals), isTrue);
+    expect(identical(controller.insights, insights), isTrue);
+    expect(controller.searching, isFalse);
+    expect(controller.loading, isFalse);
+    expect(controller.error, isNull);
+    controller.releaseInsights();
+  });
+
+  test(
+    'a slower full refresh cannot replace a newer transaction search',
+    () async {
+      final wanted = controller.entries.first.payee;
+      final total = controller.report.expenseMinor;
+      final oldRefresh = controller.refresh(captureSnapshot: true);
+      final newerSearch = controller.setSearch(wanted);
+      await Future.wait([oldRefresh, newerSearch]);
+      expect(controller.search, wanted);
+      expect(controller.entries, isNotEmpty);
+      expect(
+        controller.entries.every(
+          (entry) =>
+              entry.payee.toLowerCase().contains(wanted.toLowerCase()) ||
+              entry.category.toLowerCase().contains(wanted.toLowerCase()) ||
+              entry.note.toLowerCase().contains(wanted.toLowerCase()),
+        ),
+        isTrue,
+      );
+      expect(controller.report.expenseMinor, total);
+      expect(controller.searching, isFalse);
+      expect(controller.loading, isFalse);
+    },
+  );
+
+  test('an old next page cannot append entries after a new search', () async {
+    await controller.switchDataMode(false);
+    await controller.addAccount(
+      name: 'Checking',
+      institution: '',
+      kind: AccountKind.checking,
+      openingBalanceMinor: 100000,
+    );
+    final id = controller.accounts.single.id;
+    for (var index = 0; index < 55; index++) {
+      await controller.addEntry(
+        accountId: id,
+        occurredOn: index < 50 ? DateTime(2026, 11, 5) : today,
+        payee: 'Purchase ' + index.toString(),
+        category: 'Food',
+        kind: FlowKind.expense,
+        amountMinor: -100,
+      );
+    }
+    expect(controller.entries.length, 50);
+    expect(controller.hasMore, isTrue);
+    final oldPage = controller.loadMore();
+    final search = controller.setSearch('Purchase 54');
+    await Future.wait([oldPage, search]);
+    expect(controller.entries.single.payee, 'Purchase 54');
+    expect(controller.hasMore, isFalse);
+    expect(controller.loadingMore, isFalse);
+    expect(controller.searching, isFalse);
+    expect(controller.report.expenseMinor, 5500);
+    await controller.setSearch('');
+    expect(controller.entries.length, 50);
+    await controller.loadMore();
+    expect(controller.entries.length, 55);
+    expect(controller.entries.map((entry) => entry.id).toSet().length, 55);
+    expect(controller.hasMore, isFalse);
+    await controller.setSearch('Purchase');
+    expect(controller.entries.length, 50);
+    expect(controller.hasMore, isTrue);
+    currentNow = DateTime(2026, 12, 5);
+    await controller.loadMore();
+    expect(controller.entries.length, 5);
+    expect(
+      controller.entries.every((entry) => entry.occurredOn == today),
+      isTrue,
+    );
+    expect(controller.report.expenseMinor, 500);
+    expect(controller.hasMore, isFalse);
+  });
+
+  test(
+    'switching workspace discards an in-flight transaction search',
+    () async {
+      final oldSearch = controller.setSearch(controller.entries.first.payee);
+      await controller.switchDataMode(false);
+      await oldSearch;
+      expect(controller.isDemo, isFalse);
+      expect(controller.entries, isEmpty);
+      expect(controller.accounts, isEmpty);
+      expect(controller.searching, isFalse);
+      expect(controller.report.expenseMinor, 0);
+    },
+  );
+
+  test(
+    'search after midnight refreshes date-dependent overview and goals',
+    () async {
+      await controller.switchDataMode(false);
+      await controller.addAccount(
+        name: 'Cash',
+        institution: '',
+        kind: AccountKind.cash,
+        openingBalanceMinor: 0,
+      );
+      final id = controller.accounts.single.id;
+      await controller.addEntry(
+        accountId: id,
+        occurredOn: DateTime(2026, 11, 5),
+        payee: 'Old boundary',
+        category: 'Food',
+        kind: FlowKind.expense,
+        amountMinor: -200,
+      );
+      await controller.addEntry(
+        accountId: id,
+        occurredOn: today,
+        payee: 'Recent',
+        category: 'Food',
+        kind: FlowKind.expense,
+        amountMinor: -100,
+      );
+      expect(controller.report.expenseMinor, 300);
+      currentNow = DateTime(2026, 12, 5);
+      await controller.setSearch('Recent');
+      expect(controller.entries.single.payee, 'Recent');
+      expect(controller.report.expenseMinor, 100);
+      expect(calendarDate(controller.spendingGoals!.throughDate), currentNow);
+      expect(controller.loading, isFalse);
+      expect(controller.searching, isFalse);
     },
   );
 

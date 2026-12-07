@@ -4,6 +4,37 @@ import 'package:cashflow/domain/lantern_motion.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'integrated wind travel stays continuous after long-running wind changes',
+    () {
+      final motion = LanternMotion();
+      for (var i = 0; i < 7200; i++) {
+        motion.advance(1 / 60, .25, held: true);
+      }
+      final before = motion.windTravel;
+      motion.advance(1 / 60, 1, held: true);
+      expect(motion.windTravel - before, greaterThan(0));
+      expect(motion.windTravel - before, lessThan(1 / 60));
+      final changed = motion.windTravel;
+      motion.advance(1 / 60, 0, held: true);
+      expect(motion.windTravel - changed, inInclusiveRange(0, 1 / 60));
+      expect(motion.windTravel, greaterThan(before));
+      motion.reset();
+      expect(motion.windTravel, 0);
+    },
+  );
+
+  test('wind travel integrates the same air across display frame rates', () {
+    for (final fps in [30, 60, 120]) {
+      final motion = LanternMotion();
+      for (var i = 0; i < fps * 4; i++) {
+        motion.advance(1 / fps, .65);
+      }
+      final expected = .65 * (4 - (1 - math.exp(-3.4 * 4)) / 3.4);
+      expect(motion.windTravel, closeTo(expected, 1e-10));
+    }
+  });
+
   test('drag follows pointer, clamps angle, and rejects invalid input', () {
     final motion = LanternMotion();
     motion.drag(20, 200);

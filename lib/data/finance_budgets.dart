@@ -73,11 +73,17 @@ extension _SpendingGoals on _Database {
     final bounds = [_date(start), _date(tomorrow)];
     db.execute('BEGIN');
     try {
+      final allocation = allocationRead(
+        db,
+        'occurred_on>=? AND occurred_on<?',
+        bounds,
+      );
       final actuals = <String, int>{
         for (final row in db.select('''
+          ${allocation.cte}
           SELECT category,SUM(-amount_minor) AS spent
-          FROM ledger_allocations
-          WHERE occurred_on>=? AND occurred_on<? AND kind='expense'
+          FROM ${allocation.source}
+          WHERE ${allocation.filter} AND kind='expense'
             AND is_pending=0 AND needs_review=0
           GROUP BY category
         ''', bounds))

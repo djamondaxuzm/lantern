@@ -147,16 +147,19 @@ extension _InsightOperations on _Database {
   ) {
     final (where, params) = _filter(range, accountId);
     final category = dimension == InsightDimension.category;
-    final source = category ? 'ledger_allocations' : 'ledger_read';
+    final read = category
+        ? allocationRead(db, where, params)
+        : (cte: '', source: 'ledger_read', filter: where);
     final key = category ? 'category' : 'lower(trim(payee))';
     final label = category ? 'category' : 'MIN(trim(payee))';
     final identity = category ? 'ledger_id' : 'id';
     return db
         .select('''
+      ${read.cte}
       SELECT $key AS group_key,$label AS label,COUNT(DISTINCT $identity) AS count,
         SUM(CASE WHEN kind='income' THEN amount_minor ELSE 0 END) AS income,
         SUM(CASE WHEN kind='expense' THEN -amount_minor ELSE 0 END) AS expense
-      FROM $source WHERE $where AND is_pending=0 AND needs_review=0 AND kind!='transfer'
+      FROM ${read.source} WHERE ${read.filter} AND is_pending=0 AND needs_review=0 AND kind!='transfer'
       GROUP BY $key ORDER BY SUM(ABS(amount_minor)) DESC,group_key LIMIT 101
     ''', params)
         .map(
@@ -301,10 +304,13 @@ extension _InsightOperations on _Database {
       args['accountId'] as String?,
     );
     final isCategory = dimension == InsightDimension.category;
+    final read = isCategory
+        ? allocationRead(db, where, params)
+        : (cte: '', source: 'ledger_read', filter: where);
     final select = isCategory
         ? '''
       SELECT ledger_id AS selected_id,SUM(amount_minor) AS included_amount
-      FROM ledger_allocations WHERE $where AND category=? AND is_pending=0 AND needs_review=0 AND kind!='transfer'
+      FROM ${read.source} WHERE ${read.filter} AND category=? AND is_pending=0 AND needs_review=0 AND kind!='transfer'
       GROUP BY ledger_id
     '''
         : '''
@@ -313,6 +319,7 @@ extension _InsightOperations on _Database {
     ''';
     final rows = db.select(
       '''
+      ${read.cte}
       SELECT l.*,s.included_amount,${_entryColumns('l')}
       FROM ($select) s JOIN ledger_read l ON l.id=s.selected_id
       ORDER BY l.occurred_on DESC,l.id DESC LIMIT ? OFFSET ?

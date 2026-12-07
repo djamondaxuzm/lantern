@@ -192,3 +192,91 @@ test('diagnostics endpoint authenticates, reads only selected Item, and does not
   assert.ok(!result.text.includes('synthetic-other-secret'));
   assert.equal((await f.request('/v1/connections/missing/diagnostics')).status, 404);
 });
+
+test('lost removal reply retains its cleanup receipt across connector reopen', async t => {
+  let dropReply = false;
+  const f = await fixture(t, {handlers: {
+    '/item/remove': async () => {
+      if (dropReply) f.server.closeAllConnections();
+      return {request_id: 'synthetic-removed-before-reply'};
+    },
+  }});
+  await seedOthers(f);
+  const sessionId = '11111111-2222-4333-8444-555555555555';
+  f.vault.state.sessions[sessionId] = {
+    reconnectId: 'item-test', linkToken: 'synthetic-link-pending', expiresAt: now,
+  };
+  await f.vault.save();
+  let completed;
+  const committed = new Promise(resolve => {completed = resolve;});
+  const save = f.vault.save.bind(f.vault);
+  f.vault.save = async () => {await save(); completed();};
+  dropReply = true;
+  await assert.rejects(f.request(route, {method: 'DELETE'}));
+  await committed;
+  f.vault.save = save;
+  const ciphertext = await readFile(f.vault.file);
+  assert.ok(!ciphertext.includes(Buffer.from(sessionId)));
+  await f.vault.close();
+  await f.vault.load();
+  assert.ok(!Object.hasOwn(f.vault.state.connections, 'item-test'));
+  const retry = await f.request(route, {method: 'DELETE'});
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.body.removedSessionIds, ['finished', 'repair', sessionId]);
+  assert.equal(f.calls.filter(call => call.endpoint === '/item/remove').length, 1);
+  assert.deepEqual(await readFile(f.vault.file), ciphertext);
+  const pending = await f.request('/v1/link/' + sessionId);
+  assert.equal(pending.status, 410);
+  assert.equal(pending.body.error.code, 'BANK_CONNECTION_REMOVED');
+  assert.deepEqual(f.vault.state.sessions.other, {connectionId: 'item-other', expiresAt: now});
+  assert.equal((await f.request('/v1/link/' + sessionId, {method: 'DELETE'})).status, 200);
+});
+
+test('removal receipts are bounded, identifier-only and never revive old authorization', async t => {
+  const f = await fixture(t, {connected: false});
+  for (let i = 0; i < 35; i++) {
+    const id = 'synthetic-item-' + i;
+    f.vault.state.connections[id] = {
+      accessToken: 'synthetic-token-' + i, createdAt: now,
+    };
+    f.vault.state.sessions['synthetic-session-' + i] = {connectionId: id, expiresAt: now};
+    const result = await f.request('/v1/connections/' + id, {method: 'DELETE'});
+    assert.equal(result.status, 200);
+  }
+  assert.equal(Object.keys(f.vault.state.removals).length, 32);
+  assert.ok(!Object.hasOwn(f.vault.state.removals, 'synthetic-item-0'));
+  assert.ok(Object.hasOwn(f.vault.state.removals, 'synthetic-item-34'));
+  const receipts = JSON.stringify(f.vault.state.removals);
+  assert.ok(Buffer.byteLength(receipts) <= 256 * 1024);
+  assert.ok(!receipts.includes('synthetic-token'));
+  assert.ok(!receipts.includes('linkToken'));
+  assert.deepEqual(Object.keys(f.vault.state.connections), []);
+  assert.deepEqual(Object.keys(f.vault.state.sessions), []);
+  await f.vault.close();
+  await f.vault.load();
+  assert.equal(Object.keys(f.vault.state.removals).length, 32);
+  const original = await readFile(f.vault.file);
+  f.vault.state.removals['synthetic-item-34'].accessToken = 'not-allowed';
+  await assert.rejects(f.vault.save(), /Invalid removal receipt/);
+  assert.deepEqual(await readFile(f.vault.file), original);
+  delete f.vault.state.removals['synthetic-item-34'].accessToken;
+});
+
+test('oversized removal-session history keeps recent acknowledgments within limits', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 520; i++) {
+    f.vault.state.sessions['session-' + i.toString().padStart(4, '0')] = {
+      connectionId: 'item-test', expiresAt: new Date(Date.parse(now) + i * 1000).toISOString(),
+    };
+  }
+  await f.vault.save();
+  const result = await f.request(route, {method: 'DELETE'});
+  assert.equal(result.body.removedSessionIds.length, 520);
+  const receipt = f.vault.state.removals['item-test'];
+  assert.equal(receipt.sessionIds.length, 512);
+  assert.equal(receipt.sessionIds.at(-1), 'session-0519');
+  assert.deepEqual(Object.keys(f.vault.state.sessions), []);
+  await f.vault.close();
+  await f.vault.load();
+  assert.equal((await f.request(route, {method: 'DELETE'})).body.removedSessionIds.length, 512);
+});

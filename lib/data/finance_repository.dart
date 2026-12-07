@@ -21,6 +21,7 @@ import '../domain/ofx_models.dart';
 import '../domain/csv_profile.dart';
 import 'csv_codec.dart';
 import 'ofx_codec.dart';
+import 'finance_allocation_sql.dart';
 import '../security/encrypted_database.dart';
 import '../security/portable_backup.dart' as portable;
 
@@ -891,10 +892,12 @@ class _Database {
           ),
         )
         .toList(growable: false);
+    final allocation = allocationRead(db, where, params);
     final categories = db
         .select('''
+      ${allocation.cte}
       SELECT category, SUM(-amount_minor) AS amount
-      FROM ledger_allocations WHERE $where AND kind = 'expense' AND is_pending = 0 AND needs_review = 0
+      FROM ${allocation.source} WHERE ${allocation.filter} AND kind = 'expense' AND is_pending = 0 AND needs_review = 0
       GROUP BY category HAVING SUM(-amount_minor) != 0
       ORDER BY amount DESC, category COLLATE NOCASE
     ''', params)
