@@ -224,4 +224,4 @@ If balances refresh but transaction history is unavailable, Lantern keeps the pr
 
 ## A small lantern to play with
 
-Click the Lantern icon or **Settings → Play with the storm lantern**. Drag it to swing, use the arrow controls, change wind and brightness, switch the light off/on, or reset. It never touches financial data or a network. Motion pauses when the dialog is hidden or the app backgrounds; reduced-motion settings disable automatic swinging.
+Click the Lantern icon or **Settings → Play with the storm lantern**. Grab the handle or body and release it to swing. Turn the brass wick wheel (or drag from its center) to adjust brightness; flick the side lever to ignite or extinguish the flame; twist the top crown to change the wind. You can scroll over the wheel/crown, or Tab to a part and use the arrow keys. Enter/Space activates a focused part. Reset is in the title bar. It never touches financial data or a network. Motion pauses when the dialog is hidden or the app backgrounds; reduced-motion settings disable automatic swinging.

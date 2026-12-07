@@ -4,6 +4,32 @@ Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements be
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
 
+## 0.5.1 physical lantern controls — December 7, 2026
+
+The complete WSL official Dart/Flutter MCP run passed **295 tests, zero failures,
+five Windows-specific skips**, with clean analysis of lib/test. The focused
+motion and control runs also passed (9 motion tests and 10 UI tests).
+
+Coverage includes rotating/moving hit regions, wheel turns, scrolling, keyboard
+and accessibility actions, second-pointer rejection, cancellation, short-dialog
+dragging, background/hidden pause, reduced motion, flame fade and idle shutdown. A reproduced idle-wind defect now
+passes: turning the crown restarts weather while the control is still held.
+Motion checks cover bounds, long randomized runs and 30/60/120 Hz consistency.
+Rendered previews were inspected at 390 and 1280 pixels, plus animation frames;
+the weather fills the scene without vertical seams. Particle counts and renderer
+caches are bounded. This is functional verification, not a native GPU benchmark.
+
+This update changes the decorative lantern only: no database schema, bank
+configuration, credential paths, account-import logic or dependencies changed.
+The native security/backend results below apply to the unchanged 0.5.0 code;
+they are not claimed as newly rerun checks for 0.5.1. No personal data was opened.
+
+Evidence in outputs/validation: dart-mcp-wsl-v051-final.json,
+dart-mcp-lantern-motion-refinement.json and dart-mcp-lantern-physical-controls.json.
+Windows package verification is recorded separately in consumer-package-v051.json.
+The user's Monterey loan remains absent from Plaid's account-selection screen;
+this release does not claim to resolve that upstream availability issue.
+
 ## 0.5.0 bank recovery, spending and lantern checks — December 6, 2026
 
 The final WSL official Dart/Flutter MCP run passed **284 tests, zero failures,

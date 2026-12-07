@@ -1,5 +1,13 @@
 # Lantern changes
 
+## 0.5.1 preview — physical lantern controls
+
+- Replace the lantern's sliders and switch panel with controls attached to its moving body: a brass wick wheel, ignition lever, and wind crown. Controls support drag, circular turns, scroll, keyboard and accessibility actions.
+- Add layered steel and brass, curved glass reflections, responsive flame lean/flicker, ambient light, rain depth and a wet-surface reflection.
+- Refine pendulum motion with smooth bounded fling speed, damped soft stops and eased wind. Flame motion continues while holding the lantern; backgrounding cancels a held pointer and pauses the scene without a catch-up jump.
+- Keep the toy independent of financial data, with no network, image assets or new dependencies. Reduced motion retains direct positioning and all controls.
+- No banking configuration, account selection or database migration changes in this release. The 0.5.0 loan import support remains in place; accounts absent from the bank/Plaid authorization screen still require provider investigation.
+
 ## 0.5.0 preview — bank recovery and spending overview
 
 - Include authorized USD loan balances in debt and signed net worth. Loan accounts are balance-only; no loan transactions are invented. Repair access / add accounts now lets an existing bank authorization share additional accounts.
