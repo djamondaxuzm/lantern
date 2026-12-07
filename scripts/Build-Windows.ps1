@@ -1,6 +1,7 @@
 param([switch] $SkipChecks)
 . (Join-Path $PSScriptRoot 'Common.ps1')
 . (Join-Path $PSScriptRoot 'Windows-Runtime.ps1')
+. (Join-Path $PSScriptRoot 'Node-Runtime.ps1')
 $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
 Push-Location -LiteralPath $projectRoot
 try {
@@ -57,7 +58,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'assets\branding\lantern-icon.png') -Destination $brandingDestination
     $backendDestination = Join-Path $destination 'backend'
     New-Item -ItemType Directory -Path $backendDestination | Out-Null
-    foreach ($backendFile in @('package.json', 'server.mjs', 'service.mjs', 'plaid.mjs', 'vault.mjs')) {
+    foreach ($backendFile in @('package.json', 'server.mjs', 'managed-server.mjs', 'service.mjs', 'plaid.mjs', 'vault.mjs')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot "backend\$backendFile") -Destination $backendDestination
     }
     $backendScriptsDestination = Join-Path $backendDestination 'windows'
@@ -65,6 +66,7 @@ try {
     foreach ($backendScript in @('Backend.Common.ps1', 'Setup-Private-Backend.ps1', 'Start-Private-Backend.ps1', 'Get-Private-Backend-Status.ps1', 'Copy-Private-Backend-PairingKey.ps1')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot "backend\windows\$backendScript") -Destination $backendScriptsDestination
     }
+    $nodeRuntime = Copy-LanternNodeRuntime -Destination $destination
     Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses') -Destination $destination -Recurse
     $archive = "$destination.zip"
     Compress-Archive -LiteralPath $destination -DestinationPath $archive -CompressionLevel Optimal

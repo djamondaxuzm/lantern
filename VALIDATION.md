@@ -1,8 +1,57 @@
-# Verification status — December 4–5, 2026
+# Verification status — December 4–6, 2026
 
 Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements below
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
+
+## 0.4.0 local connector checks — December 6, 2026
+
+WSL Ubuntu, Flutter 3.50.2 / Dart 3.14.2, Node 24.23.0. The complete official
+Dart/Flutter MCP run passed **203 tests, 0 failed, 5 platform-specific tests
+skipped**. MCP analysis of `lib` and `test` reported no errors. After the final
+sample-to-personal startup fix and native fixture isolation, the focused MCP
+run passed **25 tests, 0 failed, 0 skipped**, including the added app-controller
+reopen test. The Node backend suite passed **30 tests, 0 failed**.
+
+Coverage includes real loopback HTTP and Node subprocess startup/shutdown,
+stable connector identity and keys across restarts, API-secret rotation,
+sample-to-personal workspace switching, early process exit, missing runtime,
+orphaned encrypted vault protection, multi-window settings conflicts, protected
+settings rollback, abandoned HTTP-response cleanup, browser retry/resume,
+explicit account selection, mobile setup limitations, and backup retention.
+The full suite found and reproduced a non-Windows rotation defect: hard-link
+publication left the original old backup behind. Exclusive no-replace moves
+now pass both retention and existing-file preservation checks.
+
+Evidence: `outputs/validation/dart-mcp-checks.json` and its test event file,
+`outputs/validation/dart-mcp-focused.json`, `final-mcp-console.log`,
+`lifecycle-mcp-console.log`, and the generated
+`outputs/previews/local-bank-setup-390.png`.
+
+**Windows verification:** all **18 focused native app tests** and all **30
+backend tests using the bundled Node 24.23.0 executable** passed. The separate
+release-probe MCP test passed (1/1): real DPAPI round-trip, original vault path,
+shared lock, SQLCipher 4.20.0 / OpenSSL 4.1.0, schema v6 reopening, exact 8,766-cent
+balance, app-local Microsoft runtime DLLs, and cleanup of synthetic fixtures.
+No vanilla SQLite library was loaded. Probe compilation plus isolated packaging
+took 69.5 seconds on this machine.
+
+The first broad Windows MCP analyzer timed out before running tests; it is not
+reported as a pass. The targeted native run and release probe above then passed.
+The Windows build helper now disables Flutter's optional remote version check,
+after that check attempted an unrelated SDK-wide Git history fetch.
+
+Native evidence: `dart-mcp-windows-focused-v04.json`,
+`backend-windows-v04.log`, `dart-mcp-packaging.json`,
+`portable-runtime-probe.json`, `node-runtime-v04.json`, and
+`windows-release-probe-build-v04.log` in `outputs/validation`. WSL reports are
+preserved as `dart-mcp-wsl-v04.json` and
+`dart-mcp-wsl-lifecycle-v04.json`.
+
+**Release limits:** all checks use synthetic fixtures. No live bank was linked,
+no real Plaid secret was used, and no personal financial database was opened.
+Apple and Android native behavior was not exercised. The existing 0.3.0
+download does not contain these changes. This 0.4.0 package is a preview.
 
 ## 0.3.0 completed checks — December 5
 

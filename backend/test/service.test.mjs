@@ -215,3 +215,28 @@ test('expired unfinished authorizations keep recovery evidence and warn before r
   assert.match(recovered.body.warnings[0], /Plaid dashboard/);
   assert.ok(Object.hasOwn(f.vault.state.sessions, start.body.sessionId));
 });
+
+test('graceful drain waits for credential persistence and rejects later operations', {timeout: 10000}, async t => {
+  const f = await fixture(t, {connected: false});
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const save = f.vault.save.bind(f.vault);
+  f.vault.save = async () => { entered.resolve(); await release.promise; await save(); };
+  const linking = f.request('/v1/link', {method: 'POST', body: {}});
+  await entered.promise;
+  let finished = false;
+  const draining = f.server.drainBankOperations().then(() => { finished = true; });
+  try {
+    const rejected = await f.request('/v1/status');
+    assert.equal(rejected.status, 503);
+    assert.equal(rejected.body.error.code, 'STOPPING');
+    assert.equal(finished, false);
+  } finally {
+    release.resolve();
+  }
+  const linked = await linking;
+  assert.equal(linked.status, 200);
+  await draining;
+  assert.equal(finished, true);
+  assert.ok(f.vault.state.sessions[linked.body.sessionId]);
+});

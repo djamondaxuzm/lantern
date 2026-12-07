@@ -196,20 +196,59 @@ Future<void> publishNewFileWithoutReplacement(
   await Isolate.run(() => _publishPosix(source, destination));
 }
 
-typedef _LinkNative = ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>);
-typedef _LinkDart = int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>);
+typedef _RenameAtNative = ffi.Int32 Function(
+  ffi.Int32,
+  ffi.Pointer<Utf8>,
+  ffi.Int32,
+  ffi.Pointer<Utf8>,
+  ffi.Uint32,
+);
+typedef _RenameAtDart = int Function(
+  int,
+  ffi.Pointer<Utf8>,
+  int,
+  ffi.Pointer<Utf8>,
+  int,
+);
+typedef _RenameExclusiveNative = ffi.Int32 Function(
+  ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>,
+  ffi.Uint32,
+);
+typedef _RenameExclusiveDart = int Function(
+  ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>,
+  int,
+);
 
 void _publishPosix(String source, String destination) {
-  // link() atomically fails if destination exists. Both files are in the same
-  // resolved directory; the caller subsequently unlinks only its staging name.
-  final link = ffi.DynamicLibrary.process()
-      .lookupFunction<_LinkNative, _LinkDart>('link');
-  final result = using(
-    (arena) => link(
-      source.toNativeUtf8(allocator: arena),
-      destination.toNativeUtf8(allocator: arena),
-    ),
-  );
+  // Move atomically without replacing the destination. link() alone leaves the
+  // original backup in place; link/unlink introduces a source replacement race.
+  // Missing kernel/filesystem support fails closed, preserving both files.
+  final library = ffi.DynamicLibrary.process();
+  final int result;
+  try {
+    result = using((arena) {
+      final from = source.toNativeUtf8(allocator: arena);
+      final to = destination.toNativeUtf8(allocator: arena);
+      if (Platform.isMacOS || Platform.isIOS) {
+        // Darwin sys/stdio.h: RENAME_EXCL = 0x4.
+        return library
+            .lookupFunction<_RenameExclusiveNative, _RenameExclusiveDart>(
+              'renamex_np',
+            )(from, to, 4);
+      }
+      // Linux fcntl.h: AT_FDCWD = -100; linux/fs.h: RENAME_NOREPLACE = 1.
+      return library.lookupFunction<_RenameAtNative, _RenameAtDart>(
+        'renameat2',
+      )(-100, from, -100, to, 1);
+    });
+  } on ArgumentError {
+    throw FileSystemException(
+      'This device does not support safe file moves. Existing files were preserved.',
+      destination,
+    );
+  }
   if (result != 0) {
     throw FileSystemException(
       'The export could not be published without replacing an existing file.',

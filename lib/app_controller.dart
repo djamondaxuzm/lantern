@@ -18,6 +18,7 @@ import 'domain/insight_models.dart';
 import 'domain/ofx_models.dart';
 import 'domain/csv_profile.dart';
 import 'banking/bank_backend.dart';
+import 'banking/managed_bank_service.dart';
 import 'security/database_keys.dart';
 import 'security/secure_vault.dart';
 import 'security/portable_backup.dart';
@@ -33,7 +34,13 @@ class AppController extends ChangeNotifier {
     this._isDemo,
     this._clock,
     this._vault,
-  );
+    ManagedBankService? localBankService,
+  ) : _localBankService =
+          localBankService ??
+          ManagedBankService(
+            vault: _vault,
+            directory: p.join(_directory, 'bank-connector'),
+          );
 
   final String _directory;
   FinanceRepository _repository;
@@ -42,6 +49,9 @@ class AppController extends ChangeNotifier {
   String? _recoveredOrigin;
   final DateTime Function() _clock;
   final SecureVault _vault;
+  final ManagedBankService _localBankService;
+  bool get usesLocalBankService => _backendConfig?['managed'] == true;
+  Future<bool> get hasLocalBankSetup => _localBankService.configured;
   BankBackend? _backend;
   Map<String, dynamic>? _backendConfig;
   String? _pendingBankSession;
@@ -179,6 +189,7 @@ class AppController extends ChangeNotifier {
     bool? demo,
     DateTime? now,
     SecureVault? vault,
+    ManagedBankService? localBankService,
   }) async {
     await Directory(directory).create(recursive: true);
     final preferences = File(p.join(directory, 'preferences.json'));
@@ -268,6 +279,7 @@ class AppController extends ChangeNotifier {
         sample,
         now == null ? DateTime.now : () => now,
         secureVault,
+        localBankService,
       );
       controller._recoveredWorkspaceId = recoveredId;
       controller._recoveredOrigin = recoveredOrigin;
@@ -993,6 +1005,13 @@ class AppController extends ChangeNotifier {
         // New connection is already usable; keep it even if closing the old one
         // reports an error. Neither database is deleted on a mode switch.
         await previous.close();
+        // Opening in Sample mode intentionally does not launch the connector.
+        // Start it when entering personal data and refresh its ephemeral port.
+        if (!demo && usesLocalBankService) {
+          _backend?.close();
+          _backend = null;
+          await _restoreBackend();
+        }
       } finally {
         if (wasRecovered && !switched) {
           if (_backend != previousBackend) _backend?.close();
@@ -1030,6 +1049,27 @@ class AppController extends ChangeNotifier {
       if (!['sandbox', 'production'].contains(values['environment'])) {
         throw const FormatException('Invalid bank workspace.');
       }
+      _backendConfig = values;
+      if (values['managed'] == true && !_isDemo) {
+        final endpoint = await _localBankService.start();
+        if (endpoint.environment != values['environment'] ||
+            endpoint.instanceId != values['instanceId'] ||
+            endpoint.pairingKey != values['pairingKey']) {
+          throw const BankConnectionException(
+            'The local connector identity changed. Existing bank history was kept separate.',
+          );
+        }
+        final updated = {...values, 'url': endpoint.url};
+        await runVaultTransaction(_vault, (scoped) async {
+          if (await scoped.read(_backendSetting) != saved) {
+            throw const BankConnectionException(
+              'Bank settings changed in another Lantern window. Restart to load them.',
+            );
+          }
+          await scoped.write(_backendSetting, jsonEncode(updated));
+        });
+        values['url'] = endpoint.url;
+      }
       _backend = BankBackend(
         values['url'] as String,
         values['pairingKey'] as String,
@@ -1043,9 +1083,11 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       _backend?.close();
       _backend = null;
-      _backendConfig = null;
-      _pendingBankSession = null;
-      bankSyncError = 'The saved backend configuration cannot be read. Re-enter its address and pairing key. Your financial records are unchanged.';
+      if (!usesLocalBankService) _backendConfig = null;
+      _pendingBankSession = _backendConfig?['pendingSession'] as String?;
+      bankSyncError = usesLocalBankService
+          ? 'Lantern could not start its local bank connector. Your saved bank connections and transactions were kept. Retry the connector from Bank sync.'
+          : 'The saved connector settings cannot be read. Review Advanced connector settings. Your financial records are unchanged.';
     }
   }
 
@@ -1093,21 +1135,78 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> configureBankBackend(
+  Future<void> configureBankBackend(String url, String pairingKey) =>
+      _runBank(() => _configureBankBackend(url, pairingKey));
+
+  Future<void> configureLocalBank({
+    required String clientId,
+    required String secret,
+  }) => _runBank(() async {
+    if (_backendConfig != null && !usesLocalBankService) {
+      throw const BankConnectionException(
+        'An existing connector is already configured. Keep using it to preserve its bank connections.',
+      );
+    }
+    await _localBankService.configure(clientId: clientId, secret: secret);
+    final endpoint = await _localBankService.start();
+    _requirePersonal();
+    await _configureBankBackend(
+      endpoint.url,
+      endpoint.pairingKey,
+      managed: true,
+    );
+  });
+
+  Future<void> retryLocalBank() => _runBank(() async {
+    if (_backendConfig != null && !usesLocalBankService) {
+      throw const BankConnectionException(
+        'Keep using the connector already associated with this workspace.',
+      );
+    }
+    final endpoint = await _localBankService.start();
+    _requirePersonal();
+    await _configureBankBackend(
+      endpoint.url,
+      endpoint.pairingKey,
+      managed: true,
+    );
+  });
+
+  Future<void> _configureBankBackend(
     String url,
-    String pairingKey,
-  ) => _runBank(() async {
+    String pairingKey, {
+    bool managed = false,
+  }) async {
     final next = BankBackend(url, pairingKey.trim());
     FinanceRepository? stagedRepository;
+    FinanceRepository? previousRepository;
     try {
       final environment = await next.check();
+      final instanceId = next.instanceId!;
       _requirePersonal();
-      if (next.endpoint != _backend?.endpoint &&
+      final sameBackend =
+          ((managed && usesLocalBankService) ||
+              next.endpoint.toString() == _backendConfig?['url']) &&
+          instanceId == _backendConfig?['instanceId'] &&
+          environment == _backendConfig?['environment'];
+      if (!sameBackend &&
           (_pendingBankSession != null || _bankPreview != null)) {
         throw const BankConnectionException(
-          'Complete or cancel the pending authorization before changing the backend.',
+          'Complete or cancel the pending authorization before changing the service address, identity or environment.',
+          code: 'BACKEND_AUTHORIZATION_PENDING',
         );
       }
+      // Preflight may recover an already-authorized remote connection, but does
+      // not start a new Link session. Failure must preserve local settings.
+      final labels = await next.connectionLabels();
+      final checkedEnvironment = await next.check();
+      if (checkedEnvironment != environment || next.instanceId != instanceId) {
+        throw const BankConnectionException(
+          'The private service changed during setup. No settings were saved. Check the service and try again.',
+          code: 'BACKEND_IDENTITY_CHANGED',
+        );
+      }
+      _requirePersonal();
       final targetPath = _pathFor(_directory, false, environment: environment);
       if (targetPath != databasePath) {
         final key = await DatabaseKeyManager(_vault).keyForDatabase(
@@ -1127,57 +1226,179 @@ class AppController extends ChangeNotifier {
       final hasImportedHistory = (await target.getAccounts()).any(
         (a) => a.isLinked,
       );
+      final known = (await target.getBankSyncStates())
+          .where((state) => state.enabled)
+          .map((state) => state.connectionId)
+          .toSet();
       final bindingKey = 'cashflow.bank_workspace.v1.$environment';
       final binding = await _vault.read(bindingKey);
-      if (hasImportedHistory && binding != next.instanceId) {
+      if (hasImportedHistory && binding != instanceId) {
         throw const BankConnectionException(
           'This workspace already has history from a different private backend. Reuse the original backend so duplicate account history cannot be mixed in.',
+          code: 'BACKEND_WORKSPACE_MISMATCH',
         );
       }
+      if (stagedRepository != null) await _settleAutomaticBackups();
       _requirePersonal();
-      await _vault.write(bindingKey, next.instanceId!);
       final settings = <String, dynamic>{
+        if (managed) 'managed': true,
         'url': next.endpoint.toString(),
         'pairingKey': pairingKey.trim(),
         'environment': environment,
-        'instanceId': next.instanceId,
-        if (next.endpoint == _backend?.endpoint && _pendingBankSession != null)
+        'instanceId': instanceId,
+        if (sameBackend && _pendingBankSession != null)
           'pendingSession': _pendingBankSession,
       };
-      await _vault.write(_backendSetting, jsonEncode(settings));
-      _requirePersonal();
-      if (stagedRepository != null) {
-        await _settleAutomaticBackups();
-        final previous = _repository;
-        _repository = stagedRepository;
-        stagedRepository = null;
-        _clearWorkspaceView();
-        await previous.close();
+      await _commitBackendSettings(
+        bindingKey: bindingKey,
+        instanceId: instanceId,
+        expectedBinding: binding,
+        settings: settings,
+        onCommitted: () {
+          // No awaits between the final lifecycle check and adopting all state.
+          // close() therefore cannot leave a persisted new service orphaned.
+          if (stagedRepository != null) {
+            previousRepository = _repository;
+            _repository = stagedRepository!;
+            stagedRepository = null;
+            _clearWorkspaceView();
+          }
+          _backend?.close();
+          _backend = next;
+          _backendConfig = settings;
+          _pendingBankSession = settings['pendingSession'];
+          _bankPreview = null;
+          _bankNames = labels;
+          _recoverableBankIds = labels.keys
+              .where((id) => !known.contains(id))
+              .toList();
+          syncWarnings = {
+            if (environment == 'sandbox') 'Sandbox connection: simulated bank data, not your real accounts.',
+            ...next.connectionWarnings,
+          }.toList();
+        },
+      );
+      // The save has committed. Cleanup/view errors must not claim that the old
+      // settings are still active or prompt the user to repeat authorization.
+      try {
+        await previousRepository?.close();
+      } catch (_) {
+        syncWarnings = [
+          ...syncWarnings,
+          'Service settings were saved, but the previous workspace could not close cleanly. Restart Lantern before continuing.',
+        ];
       }
-      _backend?.close();
-      _backend = next;
-      _backendConfig = settings;
-      _pendingBankSession = settings['pendingSession'];
-      _bankPreview = null;
-      _recoverableBankIds = [];
-      syncWarnings = environment == 'sandbox'
-          ? ['Sandbox connection: simulated bank data, not your real accounts.']
-          : [];
       await refresh(captureSnapshot: true);
-      await _discoverConnections();
     } catch (_) {
       await stagedRepository?.close();
       if (_backend != next) next.close();
       rethrow;
     }
+  }
+
+  Future<void> _commitBackendSettings({
+    required String bindingKey,
+    required String instanceId,
+    required String? expectedBinding,
+    required Map<String, dynamic> settings,
+    required void Function() onCommitted,
+  }) => runVaultTransaction(_vault, (scopedVault) async {
+    final previous = <String, String?>{
+      bindingKey: await scopedVault.read(bindingKey),
+      _backendSetting: await scopedVault.read(_backendSetting),
+    };
+    if (previous[bindingKey] != expectedBinding ||
+        !_matchesSavedBackend(previous[_backendSetting])) {
+      throw const BankConnectionException(
+        'Bank settings changed in another Lantern window. Restart this window to load the saved connection before changing it.',
+        code: 'BACKEND_SETTINGS_CHANGED',
+      );
+    }
+    final desired = <String, String>{
+      bindingKey: instanceId,
+      _backendSetting: jsonEncode(settings),
+    };
+    final attempted = <String>[];
+    try {
+      for (final entry in desired.entries) {
+        if (entry.value == previous[entry.key]) continue;
+        attempted.add(entry.key); // A failed write may still have persisted.
+        await scopedVault.write(entry.key, entry.value);
+      }
+      for (final entry in desired.entries) {
+        if (await scopedVault.read(entry.key) != entry.value) {
+          throw const SecureStorageException();
+        }
+      }
+      _requirePersonal();
+      onCommitted();
+    } catch (_) {
+      var restored = true;
+      for (final key in attempted.reversed) {
+        try {
+          final current = await scopedVault.read(key);
+          if (current == previous[key]) continue;
+          if (current != desired[key]) {
+            // Never overwrite a different setting written by another process.
+            restored = false;
+            continue;
+          }
+          final old = previous[key];
+          if (old == null) {
+            await scopedVault.delete(key);
+          } else {
+            await scopedVault.write(key, old);
+          }
+        } catch (_) {
+          restored = false;
+        }
+      }
+      for (final entry in previous.entries) {
+        try {
+          if (await scopedVault.read(entry.key) != entry.value)
+            restored = false;
+        } catch (_) {
+          restored = false;
+        }
+      }
+      if (!restored) {
+        _backend?.close();
+        _backend = null;
+        throw const BankConnectionException(
+          'Service settings could not be saved or fully restored in the device secure store. Bank sync is paused. Keep the existing secure-store files, unlock your device and resolve its storage problem before reconnecting. Your transaction records were not changed.',
+          code: 'BACKEND_SETTINGS_RECOVERY_REQUIRED',
+        );
+      }
+      rethrow;
+    }
   });
 
+  bool _matchesSavedBackend(String? saved) {
+    if (saved == null) return _backendConfig == null;
+    if (_backendConfig == null) return false;
+    try {
+      final decoded = jsonDecode(saved);
+      return decoded is Map<String, dynamic> &&
+          mapEquals(decoded, _backendConfig);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _persistBankSession(String? session) async {
-    final settings = {..._backendConfig!}..remove('pendingSession');
+    final config = _backendConfig!;
+    final settings = {...config}..remove('pendingSession');
     if (session != null) settings['pendingSession'] = session;
-    await _vault.write(_backendSetting, jsonEncode(settings));
-    _backendConfig = settings;
-    _pendingBankSession = session;
+    await _commitBackendSettings(
+      bindingKey: 'cashflow.bank_workspace.v1.${config['environment']}',
+      instanceId: config['instanceId'] as String,
+      expectedBinding: config['instanceId'] as String,
+      settings: settings,
+      onCommitted: () {
+        _backendConfig = settings;
+        _pendingBankSession = session;
+      },
+    );
   }
 
   Future<void> _discoverConnections() async {
@@ -1417,7 +1638,11 @@ class AppController extends ChangeNotifier {
       /* The caller receives the mutation failure; closing still releases SQL. */
     }
     await _settleAutomaticBackups();
-    await _repository.close();
+    try {
+      await _localBankService.close();
+    } finally {
+      await _repository.close();
+    }
   }
 
   @override

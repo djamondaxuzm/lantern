@@ -956,6 +956,7 @@ class _CashflowHomeState extends State<CashflowHome> {
           busy: c.saving || c.loading,
           now: c.now,
           backendAddress: c.backendUrl,
+          managedLocally: c.usesLocalBankService,
           environment: c.bankEnvironment,
           lastSuccess: c.lastBankSync,
           error: c.bankSyncError,
@@ -1573,7 +1574,7 @@ class _CashflowHomeState extends State<CashflowHome> {
                       ? 'Explore the fictional sample records here. Open Sandbox to try simulated bank imports in its own database.'
                       : 'Experiment freely here. Switching to your own data opens a separate, empty workspace on first use.'
                 : c.bankEnvironment == 'sandbox'
-                ? 'This workspace is for simulated bank activity and test entries. Connect a Production service in Private service settings to open your personal database. Both workspaces keep their records when you switch.'
+                ? 'This workspace is for simulated bank activity and test entries. Connect a Production service in Connector settings to open your personal database. Both workspaces keep their records when you switch.'
                 : 'Your personal accounts and transactions are saved on this device. Connecting a Sandbox service opens a separate test database and preserves these records.',
             style: const TextStyle(color: muted, height: 1.6),
           ),

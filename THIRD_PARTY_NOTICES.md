@@ -40,3 +40,7 @@ Provenance:
 
 When updating the native asset package, recheck its pinned component versions
 and update these unmodified license texts before distributing the app.
+
+## Bundled Node.js runtime
+
+The updated Windows package includes Node.js 24.23.0 for its app-owned local bank connector. Its official distribution license and third-party notices are copied to runtime/NODE-LICENSE.txt alongside runtime/node.exe. The archive is verified against a pinned official SHA-256 before packaging; npm and headers are not bundled. Source: https://nodejs.org/dist/v24.23.0/ .

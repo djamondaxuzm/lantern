@@ -2,7 +2,7 @@
 
 [← README](README.md) · [User guide](USER_GUIDE.md) · [Bank setup](BANK_SETUP.md)
 
-The current Windows build is a **portable ZIP for x64 Windows**, not an MSI/setup wizard. You can run it without installing Flutter, Dart, Node.js, or the development tools. Node.js is needed only if you also run the optional bank backend.
+The current Windows build is a **portable ZIP for x64 Windows**, not an MSI/setup wizard. You can run it without installing Flutter, Dart, Node.js, or the development tools. The updated Windows package also bundles the runtime for its app-managed bank connector; no separate Node installation is needed.
 
 ## Run the Windows preview
 

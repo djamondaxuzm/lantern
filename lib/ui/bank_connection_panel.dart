@@ -23,6 +23,7 @@ class BankConnectionPanel extends StatelessWidget {
     required this.onUsePersonal,
     this.onReconnect,
     this.backendAddress,
+    this.managedLocally = false,
     this.environment,
     this.lastSuccess,
     this.error,
@@ -37,6 +38,7 @@ class BankConnectionPanel extends StatelessWidget {
       pendingConnection,
       syncing,
       busy;
+  final bool managedLocally;
   final DateTime now;
   final DateTime? lastSuccess;
   final String? backendAddress, error;
@@ -68,8 +70,8 @@ class BankConnectionPanel extends StatelessWidget {
         : pendingConnection
         ? 'Authorization in progress · Finish setup'
         : configured
-        ? 'Private service configured · No active bank connection'
-        : 'Not configured';
+        ? 'Connector settings saved · No bank connected'
+        : 'Bank sync not set up';
     return Surface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -107,12 +109,27 @@ class BankConnectionPanel extends StatelessWidget {
           ] else ...[
             if (!configured) ...[
               const Text(
-                'Connect this app to your private Plaid service, then authorize a bank in Plaid’s secure browser flow. Lantern never asks for your bank password or your Plaid developer secret.',
+                'There are three steps to start bank sync. Setting up Lantern’s connector comes first; signing in to your bank comes afterward.',
                 style: TextStyle(color: muted, height: 1.6),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
+              const _BankSetupStep(
+                number: '1',
+                title: 'Set up the connector once',
+                detail: 'Save your own Plaid API credentials in Lantern once. The Windows desktop package starts and configures its local connector for you.',
+              ),
+              const _BankSetupStep(
+                number: '2',
+                title: 'Sign in through Plaid and your bank',
+                detail: 'Connect a bank opens your browser for authorization. Enter your bank login only in that Plaid or bank flow, never in Lantern’s setup fields.',
+              ),
+              const _BankSetupStep(
+                number: '3',
+                title: 'Return and choose your accounts',
+                detail: 'Return to Lantern to review and select your accounts. Lantern checks the sign-in automatically; Complete connection is available if you finish later.',
+              ),
               const Text(
-                'This needs a deployed private backend. Plaid Trial access depends on eligibility and connection limits; it is not a promise of unlimited free bank access. Manual accounts work without a provider.',
+                'You need your own Plaid account with approved bank access. Availability and charges depend on your provider plan. Manual entries and statement imports work without bank sync.',
                 style: TextStyle(color: muted, fontSize: 12, height: 1.6),
               ),
               const SizedBox(height: 16),
@@ -124,7 +141,9 @@ class BankConnectionPanel extends StatelessWidget {
             ] else ...[
               if (backendAddress != null) ...[
                 Text(
-                  'Private service: $backendAddress',
+                  managedLocally
+                      ? 'Bank connector: running on this computer'
+                      : 'Connector address: $backendAddress',
                   style: const TextStyle(
                     color: muted,
                     fontSize: 12,
@@ -146,7 +165,7 @@ class BankConnectionPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 9),
                 const Text(
-                  'Checks for updates when you open or return to the app and about every 15 minutes while it stays open, subject to sync limits. Bank data can be delayed; this is not a live balance feed. Each account shows when its balance was retrieved, which can differ from the bank’s own update time.',
+                  'Lantern checks when you open or return to the app and about every 15 minutes while it stays open, subject to sync limits. Bank data can be delayed; each account shows when its balance was retrieved, which can differ from the bank’s own update time.',
                   style: TextStyle(color: muted, height: 1.6, fontSize: 13),
                 ),
                 const SizedBox(height: 18),
@@ -183,7 +202,7 @@ class BankConnectionPanel extends StatelessWidget {
                 ),
               ] else if (!pendingConnection) ...[
                 const Text(
-                  'Your service is ready. The next step opens your browser to authorize a bank with Plaid. Come back here afterward to choose the accounts to import.',
+                  'Your connector settings are saved. Choose Connect a bank to open Plaid’s authorization page in your browser. Sign in and approve access there, then return to Lantern to select your accounts. Lantern checks automatically; Complete connection lets you resume later. Your bank login is not entered in Lantern.',
                   style: TextStyle(color: muted, height: 1.6),
                 ),
                 const SizedBox(height: 16),
@@ -196,8 +215,13 @@ class BankConnectionPanel extends StatelessWidget {
               if (pendingConnection) ...[
                 const SizedBox(height: 16),
                 const Text(
-                  'Finish the bank’s steps in your browser, or recover a previously authorized connection. Account selection and import still need your confirmation. Cancelling setup does not revoke bank authorization.',
+                  'Finish the Plaid and bank authorization steps in your browser, then choose Complete connection here. Lantern will retrieve the result and let you choose accounts before importing. If you already finished authorization earlier, this also resumes that setup.',
                   style: TextStyle(color: muted, height: 1.6),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Cancel setup leaves completed bank authorization in place. Disconnect all banks revokes all bank connections, including any you already use.',
+                  style: TextStyle(color: muted, fontSize: 12, height: 1.5),
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -224,7 +248,7 @@ class BankConnectionPanel extends StatelessWidget {
               TextButton(
                 onPressed: unavailable ? null : onConfigure,
                 child: const Text(
-                  'Private service settings',
+                  'Connector settings',
                   style: TextStyle(fontSize: 12),
                 ),
               ),
@@ -246,6 +270,56 @@ class BankConnectionPanel extends StatelessWidget {
       ),
     );
   }
+}
+
+class _BankSetupStep extends StatelessWidget {
+  const _BankSetupStep({
+    required this.number,
+    required this.title,
+    required this.detail,
+  });
+
+  final String number, title, detail;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 26,
+          height: 26,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: canvas,
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            number,
+            style: const TextStyle(color: teal, fontWeight: FontWeight.w700),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(color: ink, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                detail,
+                style: const TextStyle(color: muted, height: 1.5, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class BankAlert extends StatelessWidget {

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -5,9 +8,41 @@ import '../app_controller.dart';
 import '../domain/bank_connection_preview.dart';
 import '../domain/models.dart';
 import 'bank_connection_panel.dart';
+import 'local_bank_setup_dialog.dart';
 import 'ui_components.dart';
 
 Future<void> showBackendSetupDialog(
+  BuildContext context,
+  AppController controller,
+) async {
+  if (controller.backendConfigured && !controller.usesLocalBankService) {
+    await _showAdvancedBackendSetupDialog(context, controller);
+    return;
+  }
+  final result = await showDialog<LocalBankSetupResult>(
+    context: context,
+    builder: (_) => LocalBankSetupDialog(
+      supportsLocalRuntime: !Platform.isAndroid && !Platform.isIOS,
+      hasSavedSetup: () => controller.hasLocalBankSetup,
+      configure: (clientId, secret) =>
+          controller.configureLocalBank(clientId: clientId, secret: secret),
+      retry: controller.retryLocalBank,
+      errorMessage: () => controller.bankSyncError,
+    ),
+  );
+  if (!context.mounted) return;
+  if (result == LocalBankSetupResult.advanced) {
+    await _showAdvancedBackendSetupDialog(context, controller);
+  } else if (result == LocalBankSetupResult.ready) {
+    if (controller.hasPendingBankConnection) {
+      await completeBankConnection(context, controller);
+    } else {
+      await beginBankConnection(context, controller);
+    }
+  }
+}
+
+Future<void> _showAdvancedBackendSetupDialog(
   BuildContext context,
   AppController controller,
 ) => showDialog<void>(
@@ -22,34 +57,15 @@ Future<void> beginBankConnection(
   await _openAuthorization(context, controller, controller.beginBankLink);
 }
 
-Future<bool> _openAuthorization(
+Future<void> _openAuthorization(
   BuildContext context,
   AppController controller,
   Future<Uri> Function() start,
 ) async {
   try {
     final link = await start();
-    // Bank authorization opens in the system browser, not an embedded page.
-    final safe =
-        link.scheme == 'https' &&
-        (link.host == 'plaid.com' || link.host.endsWith('.plaid.com')) &&
-        link.userInfo.isEmpty;
-    if (!safe || !await launchUrl(link, mode: LaunchMode.externalApplication)) {
-      if (context.mounted) {
-        _notice(
-          context,
-          'The bank authorization page could not be opened. Check your browser, cancel this pending setup, then try connecting again.',
-        );
-      }
-      return false;
-    }
-    if (context.mounted) {
-      _notice(
-        context,
-        'Finish authorizing in your browser, then return and choose Complete connection.',
-      );
-    }
-    return true;
+    if (!context.mounted) return;
+    await _awaitAuthorization(context, controller, link: link);
   } catch (_) {
     if (context.mounted) {
       _notice(
@@ -57,8 +73,44 @@ Future<bool> _openAuthorization(
         controller.bankSyncError ?? 'Could not start bank authorization. Check your private service settings.',
       );
     }
-    return false;
   }
+}
+
+Future<void> _awaitAuthorization(
+  BuildContext context,
+  AppController controller, {
+  Uri? link,
+}) async {
+  final workspace = controller.databasePath;
+  final preview = await showDialog<BankConnectionPreview>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => BankAuthorizationDialog(
+      authorizationLink: link,
+      openAuthorization: (uri) =>
+          launchUrl(uri, mode: LaunchMode.externalApplication),
+      checkCompletion: controller.completeBankLink,
+      errorMessage: () => controller.bankSyncError,
+    ),
+  );
+  if (!context.mounted ||
+      preview == null ||
+      controller.databasePath != workspace) {
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (_) => BankAccountPicker(
+      preview: preview,
+      onConfirm: (keys, kinds) =>
+          controller.confirmBankConnection(keys, accountKinds: kinds),
+      errorMessage: () => controller.bankSyncError,
+      isSandbox: controller.bankEnvironment == 'sandbox',
+      wasConnectionSaved: () => controller.bankConnections.any(
+        (connection) => connection.connectionId == preview.connectionId,
+      ),
+    ),
+  );
 }
 
 Future<void> showBankReconnectDialog(
@@ -71,87 +123,72 @@ Future<void> showBankReconnectDialog(
     return;
   }
   var selected = connections.first.connectionId;
-  var busy = false;
-  await showDialog<void>(
+  final connectionId = await showDialog<String>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, update) => PopScope(
-        canPop: !busy,
-        child: AlertDialog(
-          title: const Text('Repair bank access'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Use this when an existing bank asks you to sign in again. It updates the existing connection instead of creating a duplicate bank connection.',
-                    style: TextStyle(color: muted, height: 1.6),
+      builder: (context, update) => AlertDialog(
+        title: const Text('Repair bank access'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Use this when an existing bank asks you to sign in again. It updates the existing connection instead of creating a duplicate bank connection.',
+                  style: TextStyle(color: muted, height: 1.6),
+                ),
+                const SizedBox(height: 20),
+                DropdownButtonFormField<String>(
+                  initialValue: selected,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Bank connection',
                   ),
-                  const SizedBox(height: 20),
-                  DropdownButtonFormField<String>(
-                    initialValue: selected,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Bank connection',
-                    ),
-                    items: connections
-                        .map(
-                          (connection) => DropdownMenuItem(
-                            value: connection.connectionId,
-                            child: Text(
-                              controller.bankConnectionName(
-                                connection.connectionId,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                  items: connections
+                      .map(
+                        (connection) => DropdownMenuItem(
+                          value: connection.connectionId,
+                          child: Text(
+                            controller.bankConnectionName(
+                              connection.connectionId,
                             ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        )
-                        .toList(),
-                    onChanged: busy
-                        ? null
-                        : (value) => update(() => selected = value!),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Complete the secure browser steps, then return to Complete connection. Existing imported history remains saved.',
-                    style: TextStyle(color: muted, fontSize: 12, height: 1.5),
-                  ),
-                ],
-              ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => update(() => selected = value!),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Complete the secure browser steps, then return to Lantern. We will check for completion and let you review the accounts. Existing imported history remains saved.',
+                  style: TextStyle(color: muted, fontSize: 12, height: 1.5),
+                ),
+              ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      update(() => busy = true);
-                      final opened = await _openAuthorization(
-                        context,
-                        controller,
-                        () => controller.beginBankReconnect(selected),
-                      );
-                      if (!context.mounted) return;
-                      if (opened || controller.hasPendingBankConnection) {
-                        Navigator.pop(context);
-                      } else {
-                        update(() => busy = false);
-                      }
-                    },
-              child: Text(busy ? 'Opening…' : 'Continue in browser'),
-            ),
-          ],
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, selected),
+            child: const Text('Continue in browser'),
+          ),
+        ],
       ),
     ),
+  );
+  if (connectionId == null || !context.mounted) return;
+  await _openAuthorization(
+    context,
+    controller,
+    () => controller.beginBankReconnect(connectionId),
   );
 }
 
@@ -160,28 +197,7 @@ Future<void> completeBankConnection(
   AppController controller,
 ) async {
   try {
-    final preview = await controller.completeBankLink();
-    if (!context.mounted) return;
-    if (preview == null) {
-      _notice(
-        context,
-        'The bank connection is not finished yet. Complete the browser steps, then try again.',
-      );
-      return;
-    }
-    await showDialog<void>(
-      context: context,
-      builder: (_) => BankAccountPicker(
-        preview: preview,
-        onConfirm: (keys, kinds) =>
-            controller.confirmBankConnection(keys, accountKinds: kinds),
-        errorMessage: () => controller.bankSyncError,
-        isSandbox: controller.bankEnvironment == 'sandbox',
-        wasConnectionSaved: () => controller.bankConnections.any(
-          (connection) => connection.connectionId == preview.connectionId,
-        ),
-      ),
-    );
+    await _awaitAuthorization(context, controller);
   } catch (_) {
     if (context.mounted) {
       _notice(
@@ -190,6 +206,277 @@ Future<void> completeBankConnection(
       );
     }
   }
+}
+
+/// Waits for one existing authorization; it cannot create a new bank session.
+/// Callbacks keep browser launch and provider requests independently testable.
+class BankAuthorizationDialog extends StatefulWidget {
+  const BankAuthorizationDialog({
+    super.key,
+    this.authorizationLink,
+    required this.openAuthorization,
+    required this.checkCompletion,
+    required this.errorMessage,
+    this.pollInterval = const Duration(seconds: 5),
+    this.automaticCheckWindow = const Duration(minutes: 3),
+    this.maxAutomaticChecks = 24,
+    this.now = DateTime.now,
+  });
+
+  final Uri? authorizationLink;
+  final Future<bool> Function(Uri) openAuthorization;
+  final Future<BankConnectionPreview?> Function() checkCompletion;
+  final String? Function() errorMessage;
+  final Duration pollInterval;
+  final Duration automaticCheckWindow;
+  final int maxAutomaticChecks;
+  final DateTime Function() now;
+
+  @override
+  State<BankAuthorizationDialog> createState() =>
+      _BankAuthorizationDialogState();
+}
+
+class _BankAuthorizationDialogState extends State<BankAuthorizationDialog>
+    with WidgetsBindingObserver {
+  Timer? _timer;
+  late final DateTime _deadline;
+  late bool _foreground =
+      WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  int _automaticChecks = 0;
+  bool _opening = false;
+  bool _checking = false;
+  bool _finished = false;
+  bool _checkFailed = false;
+  bool _opened = false;
+  bool _checkAfterOpening = false;
+  String? _browserError;
+  String? _checkError;
+  BankConnectionPreview? _ready;
+
+  bool get _safeLink {
+    final uri = widget.authorizationLink;
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.port == 443 &&
+        uri.userInfo.isEmpty &&
+        (uri.host == 'plaid.com' || uri.host.endsWith('.plaid.com')) &&
+        !RegExp(
+          r'[\x00-\x20\x7f]|%(?:0[0-9a-f]|1[0-9a-f]|7f)',
+          caseSensitive: false,
+        ).hasMatch(uri.toString());
+  }
+
+  bool get _automaticAllowed =>
+      _automaticChecks < widget.maxAutomaticChecks &&
+      widget.now().isBefore(_deadline);
+
+  @override
+  void initState() {
+    super.initState();
+    _deadline = widget.now().add(widget.automaticCheckWindow);
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _finished) return;
+      if (widget.authorizationLink != null) {
+        unawaited(_openBrowser());
+      } else {
+        unawaited(_check());
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _timer?.cancel();
+    if (!_foreground || !mounted || _finished) return;
+    if (_ready != null) {
+      _finish(_ready);
+    } else if (_opening) {
+      _checkAfterOpening = true;
+    } else {
+      unawaited(_check());
+    }
+  }
+
+  @override
+  void dispose() {
+    _finished = true;
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _finish(BankConnectionPreview? preview) {
+    if (!mounted || _finished) return;
+    _finished = true;
+    _timer?.cancel();
+    Navigator.pop(context, preview);
+  }
+
+  void _scheduleCheck() {
+    _timer?.cancel();
+    if (!mounted ||
+        _finished ||
+        !_foreground ||
+        _checkFailed ||
+        !_automaticAllowed) {
+      return;
+    }
+    _timer = Timer(widget.pollInterval, () => unawaited(_check()));
+  }
+
+  Future<void> _openBrowser() async {
+    if (_opening || _checking || _finished) return;
+    if (!_safeLink) {
+      setState(
+        () => _browserError = 'This authorization address was rejected. Lantern opens only secure Plaid sign-in pages. Your existing records are unchanged.',
+      );
+      return;
+    }
+    setState(() {
+      _opening = true;
+      _opened = false;
+      _browserError = null;
+      _checkFailed = false;
+      _checkError = null;
+    });
+    try {
+      final opened = await widget.openAuthorization(widget.authorizationLink!);
+      if (!mounted || _finished) return;
+      setState(() {
+        _opened = opened;
+        if (!opened) {
+          _browserError = 'Your browser did not open. Retry browser to reopen this same authorization; no new bank connection will be created.';
+        }
+      });
+    } catch (_) {
+      if (!mounted || _finished) return;
+      setState(
+        () => _browserError = 'Your browser could not open. Retry browser to reopen this same authorization.',
+      );
+    } finally {
+      if (mounted && !_finished) {
+        setState(() => _opening = false);
+        if (_checkAfterOpening && _foreground) {
+          _checkAfterOpening = false;
+          unawaited(_check());
+        } else if (_opened) {
+          _scheduleCheck();
+        }
+      }
+    }
+  }
+
+  Future<void> _check({bool manual = false}) async {
+    if (!mounted || _finished || _checking || _opening || !_foreground) return;
+    _timer?.cancel();
+    if (!manual && !_automaticAllowed) {
+      setState(() {});
+      return;
+    }
+    if (!manual) _automaticChecks++;
+    setState(() {
+      _checking = true;
+      _checkFailed = false;
+      _checkError = null;
+    });
+    try {
+      final preview = await widget.checkCompletion();
+      if (!mounted || _finished) return;
+      _ready = preview;
+      if (preview != null && _foreground) _finish(preview);
+    } catch (_) {
+      if (!mounted || _finished) return;
+      setState(() {
+        _checkFailed = true;
+        _checkError = widget.errorMessage() ?? 'We could not check the bank authorization. Try Check again; your existing authorization and records are preserved.';
+      });
+    } finally {
+      if (mounted && !_finished) {
+        setState(() => _checking = false);
+        if (_ready == null) _scheduleCheck();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<BankConnectionPreview>(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) {
+        _finished = true;
+        _timer?.cancel();
+      }
+    },
+    child: AlertDialog(
+      title: const Text('Finish bank sign-in'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Sign in through the secure Plaid or bank page in your browser, then return to Lantern. Your bank password is entered there, not in Lantern.',
+                style: TextStyle(color: muted, height: 1.6),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                _opening
+                    ? 'Opening your browser…'
+                    : _checking
+                    ? 'Checking authorization…'
+                    : _ready != null
+                    ? 'Your accounts are ready to review.'
+                    : !_automaticAllowed
+                    ? 'Automatic checks have paused. Choose Check again when you have finished signing in.'
+                    : 'Waiting for bank sign-in. We will check automatically when you return.',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              if (_opening || _checking) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(),
+              ],
+              if (_browserError != null) ...[
+                const SizedBox(height: 16),
+                BankAlert(message: _browserError!, error: true),
+              ],
+              if (_checkError != null) ...[
+                const SizedBox(height: 16),
+                BankAlert(message: _checkError!, error: true),
+              ],
+              const SizedBox(height: 18),
+              const Text(
+                'Next, choose which accounts to import. Nothing is imported until you confirm. Finish later keeps this setup available through Complete connection.',
+                style: TextStyle(color: muted, height: 1.6, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => _finish(null),
+          child: const Text('Finish later'),
+        ),
+        if (widget.authorizationLink != null && _safeLink)
+          OutlinedButton.icon(
+            onPressed: _opening || _checking ? null : _openBrowser,
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: Text(
+              _browserError != null ? 'Retry browser' : 'Open bank sign-in',
+            ),
+          ),
+        FilledButton(
+          onPressed: _opening || _checking ? null : () => _check(manual: true),
+          child: Text(_checking ? 'Checking…' : 'Check again'),
+        ),
+      ],
+    ),
+  );
 }
 
 Future<void> confirmBankDisconnect(
@@ -321,7 +608,7 @@ class _BackendSetupDialogState extends State<_BackendSetupDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: AlertDialog(
-      title: const Text('Connect your private service'),
+      title: const Text('Advanced connector settings'),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(

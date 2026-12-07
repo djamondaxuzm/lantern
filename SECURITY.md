@@ -44,8 +44,15 @@ malware already running as the signed-in user.
 
 ## Bank-connection boundary
 
-The app stores the private backend address and pairing credential in the OS
-vault. Plaid developer secrets and bank access tokens stay on that backend.
+The app stores the connector address and pairing credential in the OS vault.
+For the app-managed Windows connector, the user's own Plaid client ID and API
+secret, random pairing key, and credential-vault encryption key are also kept
+in that device's protected OS vault. They are passed to the bundled child
+process over its private stdin pipe, never command arguments or plaintext
+configuration files. The child performs Plaid requests and keeps bank access
+tokens in its encrypted credential vault. No shared developer secret ships
+with Lantern. Existing remote connectors continue to keep their API secrets
+outside the app.
 The pairing credential authorizes its holder to the backend's bank connections;
 this is a private single-owner service, not a multi-user hosted service.
 Remote connections require HTTPS; HTTP is allowed only for local loopback.

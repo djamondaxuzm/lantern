@@ -143,6 +143,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Set up bank sync'));
       await tester.pumpAndSettle();
+      await _capture(tester, 'local-bank-setup-390.png');
+      await tester.scrollUntilVisible(
+        find.text('Advanced: use an existing connector'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Advanced: use an existing connector'));
+      await tester.pumpAndSettle();
       final keyField = find.byKey(const ValueKey('backend-pairing-key'));
       final keyInput = tester.widget<TextField>(
         find.descendant(of: keyField, matching: find.byType(TextField)),

@@ -94,7 +94,7 @@ sequenceDiagram
   DB-->>App: Updated balances, reports and review state
 ```
 
-The backend is for one household, not a multi-tenant public service. It holds developer secrets and encrypted access tokens, not a ledger cache. The app stores only its pairing credential in protected storage. HTTPS is mandatory except loopback development. Automatic foreground checks are throttled; provider refresh timing is not a guaranteed live bank feed.
+The backend is for one household, not a multi-tenant public service. It holds developer secrets and encrypted access tokens, not a ledger cache. Existing remote connections store only their pairing credential in protected storage. The Windows app-managed connector additionally stores the user's own Plaid configuration in the OS vault and passes it to a bundled child process over stdin; the app generates local keys, chooses a loopback port, and starts/stops that process automatically. HTTPS is mandatory except loopback development. Automatic foreground checks are throttled; provider refresh timing is not a guaranteed live bank feed.
 
 ## Native security dependency
 

@@ -1,5 +1,17 @@
 # Lantern changes
 
+## 0.4.0 — Unreleased - automatic local bank setup
+
+- The Windows package includes a checksum-pinned Node runtime and its license.
+- Build helpers skip Flutter's optional remote SDK-version check, avoiding an unrelated full-history fetch before packaging.
+- In-app Plaid setup generates internal keys and starts the local connector automatically; existing remote settings remain under Advanced.
+- Browser authorization resumes on return, with safe retries and explicit account-import confirmation.
+- Protected settings updates use one lock with rollback and stale-window checks. Setup failures preserve previous connections.
+- Local shutdown drains bank operations before closing the encrypted credential vault.
+- Fix non-Windows backup rotation leaving old files behind. Exclusive atomic moves now preserve existing destinations and rotate verified backups correctly.
+- No financial database schema, stored account identity, or historical transaction is reset.
+
+
 ## 0.3.0 preview — December 5, 2026
 
 ### Added

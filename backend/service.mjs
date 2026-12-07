@@ -18,9 +18,10 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(pairingKey || '')) throw new Error('Pairing key must be at least 32 random bytes, base64url encoded.');
   const expected = hash(pairingKey);
   let queue = Promise.resolve(); let waiting = 0;
-  let rateWindow = 0; let rateCount = 0;
+  let rateWindow = 0; let rateCount = 0; let draining = false;
 
   async function exclusive(operation) {
+    if (draining) throw new BankError('STOPPING', 'The local bank connector is finishing its current work.', 503);
     if (waiting >= 5) throw new BankError('BUSY', 'Another bank operation is running. Try again shortly.', 429);
     waiting++;
     const previous = queue;
@@ -219,6 +220,7 @@ export function createBackend({vault, plaid, pairingKey, clock = () => new Date(
       else send(500, {error: {code: 'BACKEND_ERROR', message: 'The private backend could not complete this operation. Your saved app data was not reset.'}});
     }
   });
+  server.drainBankOperations = async () => { draining = true; await queue; };
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;

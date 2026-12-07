@@ -174,9 +174,9 @@ The recovered copy stays offline; saved bank balances may be old. Use **Return t
 
 ## Optional live bank sync
 
-The **Bank sync** panel appears on Accounts/Settings. **Set up bank sync** pairs Lantern with your private backend; **Connect a bank** opens provider-hosted authorization. After completing it, return to Lantern, use **Complete connection**, select accounts, and review the import.
+The **Bank sync** panel appears on Accounts/Settings. **Set up bank sync** guides Windows users through saving their own Plaid API credentials and starts the bundled local connector. The secure browser flow then lets you authorize your bank. Return to Lantern to select accounts and confirm the import; **Complete connection** remains available if you finish later.
 
-This requires a separately configured Plaid account and running backend; it is not an included hosted service. Follow [BANK_SETUP.md](BANK_SETUP.md). No real bank has been connected in development, and institution availability remains to be verified.
+This local approach requires your own Plaid account, but the app handles connector configuration and startup. Existing remote connectors remain under Advanced; no hosted service is included. No real bank has been connected in development, and institution availability remains to be verified.
 
 Lantern checks on open/resume and periodically while open. **Refresh banks** requests available updates; the provider and bank control how fresh that data is. Failed sync retains saved records and displays the error. Use **Repair bank access** for an existing authorization rather than repeatedly creating new connections. **Disconnect all banks** explicitly revokes backend access while retaining imported local history.
 
