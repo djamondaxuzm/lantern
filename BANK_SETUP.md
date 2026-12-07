@@ -16,7 +16,7 @@ Sandbox uses fake bank data. A connection to your real bank uses the **productio
 
 ## Configure and start
 
-Extract the **whole portable ZIP** before starting. Use the folder containing `Lantern.exe` and `backend\windows`; Node is installed separately. Developers can instead use the root of a source checkout from [djamondaxuzm/lantern](https://github.com/djamondaxuzm/lantern), which requires access to the private repository. Neither Flutter nor a source checkout is needed for the portable app's backend.
+Extract the **whole portable ZIP** before starting. Use the folder containing `Lantern.exe` and `backend\windows`; Node is installed separately. Developers can instead use the root of a source checkout from the public [djamondaxuzm/lantern](https://github.com/djamondaxuzm/lantern) repository. Neither Flutter nor a source checkout is needed for the portable app's backend.
 
 Paste these commands into PowerShell and enter that folder's path when prompted, without surrounding quotes. An administrator window is not required.
 

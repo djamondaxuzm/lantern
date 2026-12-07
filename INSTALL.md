@@ -6,7 +6,7 @@ The current Windows build is a **portable ZIP for x64 Windows**, not an MSI/setu
 
 ## Run the Windows preview
 
-1. Download a built **Lantern Windows ZIP** from the private repository's [Releases page](https://github.com/djamondaxuzm/lantern/releases), if a preview is listed, or obtain the package from the project owner. Sign in with a GitHub account that has repository access. Choose the `Lantern-…-Windows-….zip` asset; GitHub's **Source code** ZIP contains the project files, not the runnable app.
+1. Download a built **Lantern Windows ZIP** from the public repository's [Releases page](https://github.com/djamondaxuzm/lantern/releases), if a preview is listed, or obtain the package from the project owner. Choose the `Lantern-…-Windows-….zip` asset; GitHub's **Source code** ZIP contains the project files, not the runnable app.
 2. In File Explorer, right-click the ZIP and choose **Extract All**. Choose a normal writable folder, such as a `Lantern` folder inside your user profile.
 3. Open the extracted folder containing **`Lantern.exe`** and launch it. Do not launch from inside the ZIP or move the executable by itself.
 4. Keep the adjacent DLL files and **`data`** folder together. The packaged runtime is included; an individual missing DLL should be recovered by extracting the complete package again.

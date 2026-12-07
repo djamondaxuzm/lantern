@@ -37,7 +37,7 @@ Keep the SDK outside this checkout in a directory your user can write. Initial
 SDK, package, engine, and SQLCipher native-asset downloads need network access;
 a warm rebuild's timing does not represent a first installation.
 
-From an Ubuntu WSL terminal, with access to the private repository. If you
+From an Ubuntu WSL terminal, clone the public repository. If you
 already have the checkout, enter it instead of cloning another copy:
 
 ```bash
