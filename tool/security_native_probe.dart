@@ -18,7 +18,11 @@ Future<void> main(List<String> arguments) async {
   // separate development entry point accepts a path for its synthetic report.
   String? reportPath;
   if (arguments.isNotEmpty) {
-    if (arguments.length != 2 || arguments.first != '--report') exit(64);
+    if ((arguments.length != 2 && arguments.length != 3) ||
+        arguments.first != '--report' ||
+        (arguments.length == 3 && arguments.last != '--inspect-modules')) {
+      exit(64);
+    }
     reportPath = arguments[1];
   }
   WidgetsFlutterBinding.ensureInitialized();
@@ -175,7 +179,7 @@ Future<void> main(List<String> arguments) async {
         validateLegacy: (_) {},
       );
       try {
-        if (checked.userVersion != 6 ||
+        if (checked.userVersion != currentFinanceSchemaVersion ||
             checked.select('PRAGMA foreign_key_check').isNotEmpty)
           throw StateError('Synthetic repository schema verification failed.');
         result['repositorySchemaVersion'] = checked.userVersion;
@@ -219,6 +223,15 @@ Future<void> main(List<String> arguments) async {
       final stagedReport = File('$reportPath.tmp');
       await stagedReport.writeAsString(jsonEncode(result), flush: true);
       await stagedReport.rename(reportPath);
+      // The release inspector must enumerate loaded DLLs after these checks.
+      // Opt in to a bounded inspection window; standalone reports still exit
+      // immediately, and a crashed inspector cannot leave this helper alive.
+      if (arguments.contains('--inspect-modules')) {
+        await Future<void>.delayed(const Duration(seconds: 20));
+      }
+      // Report-mode probes are noninteractive helpers. The MCP/VM-service
+      // mode (without --report) stays alive until its caller stops it.
+      exit(result['success'] == true ? 0 : 1);
     }
   }
 }

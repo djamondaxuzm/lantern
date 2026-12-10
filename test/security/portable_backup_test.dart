@@ -140,7 +140,7 @@ void main() {
     final originalReport = await source!.report(all);
     final originalEntries = (await source!.transactions(all)).entries;
     final exported = await export();
-    expect(exported.schemaVersion, 6);
+    expect(exported.schemaVersion, currentFinanceSchemaVersion);
     expect(exported.accountCount, 2);
     expect(exported.transactionCount, 2);
     expect(exported.workspaceKind, 'personal');

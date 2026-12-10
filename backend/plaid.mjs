@@ -81,21 +81,29 @@ export function normalizedAccounts(accounts, institution, bankUpdatedAt, selecte
     const currency = account.balances?.iso_currency_code;
     const kind = account.type === 'credit' && account.subtype === 'credit card' ? 'creditCard'
       : account.type === 'depository' && account.subtype === 'checking' ? 'checking'
-      : account.type === 'depository' && account.subtype === 'savings' ? 'savings' : null;
+      : account.type === 'depository' && account.subtype === 'savings' ? 'savings'
+      : account.type === 'loan' ? 'liability' : null;
     if (currency !== 'USD' || !kind) {
-      if (selected) throw new BankError('ACCOUNT_CHANGED', 'A selected account is no longer a supported USD checking, savings or credit-card account. Saved data and the sync cursor are unchanged.');
-      warnings.push(`${label(account.name, 'Account', 100)} was skipped: only USD checking, savings and credit cards are supported.`); continue;
+      if (selected) throw new BankError('ACCOUNT_CHANGED', 'A selected account is no longer a supported USD checking, savings, credit-card or loan account. Saved data and the sync cursor are unchanged.');
+      warnings.push(`${label(account.name, 'Account', 100)} was skipped: only USD checking, savings, credit cards and loans are supported.`); continue;
     }
     if (selectedIds && !selected) continue;
     if (account.balances.current == null) {
       if (selected) throw new BankError('BALANCE_UNAVAILABLE', 'A selected bank account has no current balance. Try again later.');
       warnings.push(`${label(account.name, 'Account', 100)} has no current balance and cannot be selected yet.`); continue;
     }
-    const signed = cents(account.balances.current) * (kind === 'creditCard' ? -1 : 1) || 0;
+    // Plaid reports positive current balances as money owed for both credit
+    // cards and loans. A negative provider balance is an overpayment/credit;
+    // negate it rather than taking its absolute value.
+    const debt = kind === 'creditCard' || kind === 'liability';
+    const signed = cents(account.balances.current) * (debt ? -1 : 1) || 0;
     result.push({id, name: label(account.name, 'Bank account', 100), institution: label(institution, 'Connected bank', 100),
       currency, kind, balanceMinor: signed,
-      // Credit-card available is remaining credit, not spendable cash.
-      availableBalanceMinor: kind !== 'creditCard' && account.balances.available != null ? cents(account.balances.available) : null,
+      // Remaining card/loan borrowing capacity is not spendable cash.
+      availableBalanceMinor: !debt && account.balances.available != null ? cents(account.balances.available) : null,
+      // Loan balances are usable even when the institution has no supported
+      // Transactions feed. Never fabricate loan activity to match a balance.
+      supportsTransactions: kind !== 'liability',
       balanceAt: bankUpdatedAt || null, transactions: [], removedTransactionIds: [], transactionsComplete: false});
   }
   if (selectedIds && [...selectedIds].some(id => !seen.has(id))) throw new BankError('ACCOUNT_CHANGED', 'A selected bank account is missing. Review your bank connection; saved data and the sync cursor are unchanged.');
@@ -108,6 +116,80 @@ function calendarDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+// Display categories from Plaid's PFC v1/v2 taxonomy. These labels do not
+// determine cash-flow kind or override a locally corrected category.
+// https://plaid.com/documents/pfc-taxonomy-all.csv
+const primaryCategories = new Map(Object.entries({
+  INCOME: 'Income', LOAN_DISBURSEMENTS: 'Loan proceeds', LOAN_PAYMENTS: 'Loan payments',
+  TRANSFER_IN: 'Transfers', TRANSFER_OUT: 'Transfers', BANK_FEES: 'Bank fees',
+  ENTERTAINMENT: 'Entertainment', FOOD_AND_DRINK: 'Food & Drink',
+  GENERAL_MERCHANDISE: 'Shopping', GENERAL_SERVICES: 'Services',
+  GOVERNMENT_AND_NON_PROFIT: 'Government & Nonprofit', HOME_IMPROVEMENT: 'Home improvement',
+  MEDICAL: 'Health', PERSONAL_CARE: 'Personal care', RENT_AND_UTILITIES: 'Rent & Utilities',
+  TRANSPORTATION: 'Transportation', TRAVEL: 'Travel',
+}));
+
+const detailedCategories = new Map(Object.entries({
+  INCOME_WAGES: 'Salary', INCOME_SALARY: 'Salary', INCOME_CONTRACTOR: 'Freelance',
+  INCOME_GIG_ECONOMY: 'Gig income', INCOME_INTEREST_EARNED: 'Interest',
+  INCOME_DIVIDENDS: 'Dividends', INCOME_RENTAL: 'Rental income',
+  INCOME_RETIREMENT_PENSION: 'Retirement income', INCOME_TAX_REFUND: 'Tax refunds',
+  INCOME_CHILD_SUPPORT: 'Child support', INCOME_UNEMPLOYMENT: 'Unemployment benefits',
+  INCOME_LONG_TERM_DISABILITY: 'Disability benefits', INCOME_MILITARY: 'Veterans benefits',
+  INCOME_OTHER: 'Other income', INCOME_OTHER_INCOME: 'Other income',
+  TRANSFER_IN_CASH_ADVANCES_AND_LOANS: 'Loan proceeds',
+  TRANSFER_IN_DEPOSIT: 'Cash deposits', TRANSFER_OUT_WITHDRAWAL: 'Cash withdrawals',
+  TRANSFER_IN_SAVINGS: 'Savings transfers', TRANSFER_OUT_SAVINGS: 'Savings transfers',
+  TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS: 'Investment transfers',
+  TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS: 'Investment transfers',
+  TRANSFER_OUT_CRYPTO: 'Crypto transfers',
+  LOAN_PAYMENTS_CREDIT_CARD_PAYMENT: 'Credit card payments',
+  LOAN_PAYMENTS_CAR_PAYMENT: 'Auto payments', LOAN_PAYMENTS_MORTGAGE_PAYMENT: 'Mortgage',
+  LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT: 'Student loans',
+  BANK_FEES_INTEREST_CHARGE: 'Interest charges',
+  FOOD_AND_DRINK_GROCERIES: 'Groceries', FOOD_AND_DRINK_COFFEE: 'Coffee',
+  FOOD_AND_DRINK_RESTAURANT: 'Restaurants', FOOD_AND_DRINK_FAST_FOOD: 'Restaurants',
+  FOOD_AND_DRINK_BEER_WINE_AND_LIQUOR: 'Alcohol',
+  FOOD_AND_DRINK_VENDING_MACHINES: 'Snacks',
+  GENERAL_MERCHANDISE_BOOKSTORES_AND_NEWSSTANDS: 'Books',
+  GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES: 'Clothing',
+  GENERAL_MERCHANDISE_ELECTRONICS: 'Electronics',
+  GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES: 'Gifts',
+  GENERAL_MERCHANDISE_OFFICE_SUPPLIES: 'Office supplies',
+  GENERAL_MERCHANDISE_PET_SUPPLIES: 'Pets',
+  GENERAL_MERCHANDISE_SPORTING_GOODS: 'Sports & Outdoors',
+  GENERAL_MERCHANDISE_TOBACCO_AND_VAPE: 'Tobacco',
+  HOME_IMPROVEMENT_FURNITURE: 'Furniture',
+  MEDICAL_DENTAL_CARE: 'Dental care', MEDICAL_EYE_CARE: 'Eye care',
+  MEDICAL_PHARMACIES_AND_SUPPLEMENTS: 'Pharmacy', MEDICAL_VETERINARY_SERVICES: 'Pets',
+  PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS: 'Fitness',
+  PERSONAL_CARE_LAUNDRY_AND_DRY_CLEANING: 'Laundry',
+  GENERAL_SERVICES_AUTOMOTIVE: 'Auto maintenance', GENERAL_SERVICES_CHILDCARE: 'Childcare',
+  GENERAL_SERVICES_EDUCATION: 'Education', GENERAL_SERVICES_INSURANCE: 'Insurance',
+  GENERAL_SERVICES_ACCOUNTING_AND_FINANCIAL_PLANNING: 'Professional services',
+  GENERAL_SERVICES_CONSULTING_AND_LEGAL: 'Professional services',
+  GENERAL_SERVICES_POSTAGE_AND_SHIPPING: 'Shipping', GENERAL_SERVICES_STORAGE: 'Storage',
+  GOVERNMENT_AND_NON_PROFIT_DONATIONS: 'Donations',
+  GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT: 'Taxes',
+  TRANSPORTATION_GAS: 'Fuel', TRANSPORTATION_PARKING: 'Parking & Tolls',
+  TRANSPORTATION_TOLLS: 'Parking & Tolls', TRANSPORTATION_PUBLIC_TRANSIT: 'Public transit',
+  TRANSPORTATION_TAXIS_AND_RIDE_SHARES: 'Rideshare',
+  TRAVEL_FLIGHTS: 'Flights', TRAVEL_LODGING: 'Lodging', TRAVEL_RENTAL_CARS: 'Car rentals',
+  RENT_AND_UTILITIES_RENT: 'Rent', RENT_AND_UTILITIES_GAS_AND_ELECTRICITY: 'Utilities',
+  RENT_AND_UTILITIES_INTERNET_AND_CABLE: 'Utilities', RENT_AND_UTILITIES_TELEPHONE: 'Utilities',
+  RENT_AND_UTILITIES_SEWAGE_AND_WASTE_MANAGEMENT: 'Utilities',
+  RENT_AND_UTILITIES_WATER: 'Utilities', RENT_AND_UTILITIES_OTHER_UTILITIES: 'Utilities',
+}));
+
+function categoryLabel(primary, detailed) {
+  if (!/^[A-Z][A-Z0-9_]{0,127}$/.test(primary)) return null;
+  // A mismatched detailed code cannot silently borrow a different primary.
+  const known = detailed.startsWith(`${primary}_`) ? detailedCategories.get(detailed) : null;
+  return known || primaryCategories.get(primary) ||
+    label(primary.toLowerCase().split('_').filter(Boolean)
+      .map(word => word[0].toUpperCase() + word.slice(1)).join(' '), 'Uncategorized', 80);
+}
+
 export function normalizeTransaction(transaction) {
   const id = identifier(transaction.transaction_id);
   const accountId = identifier(transaction.account_id);
@@ -115,11 +197,12 @@ export function normalizeTransaction(transaction) {
   if (!calendarDate(transaction.date)) throw new BankError('INVALID_BANK_DATA', 'A bank transaction has no valid calendar date.');
   const amountMinor = -cents(transaction.amount) || 0;
   const pfc = transaction.personal_finance_category || {};
-  const primary = pfc.primary || ''; const detailed = pfc.detailed || '';
+  const primary = typeof pfc.primary === 'string' ? pfc.primary : '';
+  const detailed = typeof pfc.detailed === 'string' ? pfc.detailed : '';
   // A bank category is evidence, not a reason to infer transfers by amount.
   const trusted = ['HIGH', 'VERY_HIGH'].includes(pfc.confidence_level);
   let kindHint = null;
-  if (trusted && (['TRANSFER_IN', 'TRANSFER_OUT'].includes(primary) || detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT')) kindHint = 'transfer';
+  if (trusted && (['TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_DISBURSEMENTS'].includes(primary) || detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT')) kindHint = 'transfer';
   else if (trusted && primary === 'INCOME') kindHint = 'income';
   else if (trusted && ['BANK_FEES', 'ENTERTAINMENT', 'FOOD_AND_DRINK', 'GENERAL_MERCHANDISE', 'GENERAL_SERVICES', 'GOVERNMENT_AND_NON_PROFIT', 'HOME_IMPROVEMENT', 'MEDICAL', 'PERSONAL_CARE', 'RENT_AND_UTILITIES', 'TRANSPORTATION', 'TRAVEL'].includes(primary)) kindHint = 'expense';
   return {accountId, id, occurredOn: transaction.date, amountMinor,
@@ -127,7 +210,7 @@ export function normalizeTransaction(transaction) {
     // merchant name can conceal. Keep it for classification and auditability.
     description: label(transaction.name || transaction.merchant_name, 'Bank transaction'), isPending: transaction.pending === true,
     replacesPendingId: transaction.pending_transaction_id ? identifier(transaction.pending_transaction_id) : null,
-    kindHint, categoryHint: primary ? label(primary.toLowerCase().replaceAll('_', ' '), 'Uncategorized', 80) : null};
+    kindHint, categoryHint: categoryLabel(primary, detailed)};
 }
 
 /** Cursor belongs to the client database. A lost response can be retried from

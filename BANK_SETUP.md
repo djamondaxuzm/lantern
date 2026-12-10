@@ -1,4 +1,22 @@
-# Your private bank connection on Windows
+# Bank connections in Lantern
+
+The updated Windows package includes its own local bank connector. You do not install Node, run a terminal, edit files, choose a port, or copy an internal pairing key.
+
+1. Open **Accounts > Bank sync > Set up bank sync**.
+2. Choose **Open my Plaid API keys**. Use your own Plaid account with Production access for Transactions and complete any Link setup requested by Plaid.
+3. Enter the **client ID** and **Production API secret** in Lantern. These are developer credentials, not your bank login. Lantern stores them in the device's protected credential store and generates its internal keys.
+4. Choose **Continue to bank sign-in**, select your bank in the secure browser page, and authorize the accounts.
+5. Return to Lantern. It checks the authorization automatically and opens account selection. Confirm which accounts to import.
+
+The connector starts with the app and shuts down with it. No hosted service is added. Bank updates require internet; already saved records remain available offline. Each device still has its own database.
+
+This local model requires each user to supply their own Plaid API credentials once. It does not provide shared Plaid access, unlimited free connections, or bank-only enrollment for new users. Plaid determines account eligibility, limits and pricing.
+
+Existing remote connectors remain supported under **Advanced: use an existing connector**. Lantern does not replace or migrate their bank tokens automatically. The app-managed connector uses a separate encrypted vault under its existing application data directory and keeps its keys in the OS credential store.
+
+The following instructions describe the older, separately managed Windows connector and remain for existing installations.
+
+## Advanced: separately managed Windows connector
 
 This setup runs a small backend on your Windows PC for **your own Plaid account and devices**. The app stores its ledger locally; the backend holds the credentials needed to request bank updates. It is not a public service for unrelated users. Anyone with its pairing key can access all of its bank connections.
 

@@ -25,7 +25,11 @@ Lantern is a personal cash-flow tracker for understanding your accounts, spendin
 | Compare periods and drill into merchants and categories. | Match transfers and credit-card payments after reviewing both sides. |
 | Build net-worth history from balances actually recorded. | Reconcile statement balances and revisit changed verifications. |
 | Review possible recurring charges, paychecks, and price changes. | Apply merchant category rules and undo supported changes when safe. |
-| Plan bills/paychecks and estimate cash over 30 or 90 days. | Make portable encrypted backups or enable local backup rotation. |
+| Set monthly category limits and see progress. | Correct bank categories and create reviewed merchant rules. |
+| View spending as a category donut over 1, 3, or 6 months. | Review duplicate connections without deleting history. |
+| Plan bills/paychecks and try 30/90/180-day cash scenarios. | Keep hypothetical purchases separate from real records. |
+| Estimate annual federal and supported state income taxes. | Calculate optional self-employment tax from recorded income, with business expenses, deductions and payments saved locally. |
+| Inspect missing bank accounts and disconnect an individual bank. | Preserve saved history and make encrypted local backups. |
 
 Plans and detected patterns never create real transactions automatically. Historical charts do not invent values from before Lantern recorded them. Money is stored in integer cents; the current version supports **USD**.
 
@@ -40,9 +44,9 @@ The [user guide](USER_GUIDE.md) covers everyday workflows, how totals are calcul
 
 ## Optional bank connections
 
-Bank syncing uses **your own Plaid account and a running private backend**. It is optional and is not configured simply by installing Lantern. Live authorization and actual institution availability have not been verified during development.
+Bank syncing uses **your own Plaid account**. The updated Windows package manages its local connector automatically: open Accounts > Bank sync, save your Plaid client ID and Production secret once, then authorize a bank. Live authorization and actual institution availability have not been verified during development.
 
-The backend is intended for one household. Provider access, eligibility, and possible charges are governed by your Plaid plan. [Bank setup instructions](BANK_SETUP.md) explain the credentials, Windows scripts, and device connection requirements. Bank data may be delayed; opening the app does not guarantee an immediate refresh at the institution.
+The backend is intended for one household. Provider access, eligibility, and possible charges are governed by your Plaid plan. The app explains credential setup and bank sign-in. [Bank setup](BANK_SETUP.md) also documents existing remote connectors and device requirements. Bank data may be delayed; opening the app does not guarantee an immediate refresh at the institution.
 
 Each device keeps its own database. Sharing a backend does **not** synchronize manual entries, notes, categories, or plans between devices.
 
@@ -61,7 +65,7 @@ Lantern uses Flutter/Dart, SQLCipher SQLite, and an optional Node.js private bac
 
 Producing a Windows executable still requires a native Windows Flutter/Visual Studio toolchain, including C++ ATL. That is a separate release step, not a fallback for ordinary WSL development. The Windows packaging script runs analysis/tests, creates a fresh portable folder, bundles the required x64 runtime and guides, and prints the executable and ZIP paths. `-SkipChecks` is for packaging application code after its checks have already passed.
 
-The offline app does not need Node.js; the optional backend and development MCP client do. Android needs its SDK/JDK; iOS requires macOS/Xcode and signing. The Linux runner is for WSL development and is not release-tested. Internal `cashflow` identifiers and legacy storage paths remain to preserve existing data and keys.
+The Windows package bundles the Node runtime used by its local bank connector. Source development and separately managed backends still need Node.js. Android needs its SDK/JDK; iOS requires macOS/Xcode and signing. The Linux runner is for WSL development and is not release-tested. Internal `cashflow` identifiers and legacy storage paths remain to preserve existing data and keys.
 
 | Reference | Contents |
 | --- | --- |
@@ -70,7 +74,8 @@ The offline app does not need Node.js; the optional backend and development MCP 
 | [Bank setup](BANK_SETUP.md) | Optional private Plaid backend and connection flow. |
 | [Development setup](DEVELOPING.md) | Prepare a checkout and run contributor checks. |
 | [Architecture](IMPLEMENTATION.md) | Application layers, data flow, and storage versions. |
-| [Validation](VALIDATION.md) | Tests, measured performance, and verification limits. |
+| [Validation](VALIDATION.md) | Tests and verification limits. |
+| [Performance](PERFORMANCE.md) | Reproducible report/search measurements and their limits. |
 | [Security](SECURITY.md) | Encryption, credentials, backups, and recovery. |
 | [Development MCP tools](MCP.md) | Synthetic-fixture and Dart/Flutter verification tools. |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | Native dependencies and license texts. |

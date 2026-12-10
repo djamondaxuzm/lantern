@@ -8,8 +8,13 @@ import 'package:path/path.dart' as p;
 
 import 'data/finance_repository.dart';
 import 'domain/models.dart';
+import 'domain/tax_models.dart';
 import 'domain/bank_models.dart';
+import 'domain/budget_models.dart';
 import 'domain/bank_connection_preview.dart';
+import 'domain/bank_connection_review.dart';
+import 'domain/bank_import_duplicate_review.dart';
+import 'domain/bank_connection_diagnostics.dart';
 import 'domain/csv_models.dart';
 import 'domain/schedule_models.dart';
 import 'domain/category_rule_models.dart';
@@ -18,6 +23,7 @@ import 'domain/insight_models.dart';
 import 'domain/ofx_models.dart';
 import 'domain/csv_profile.dart';
 import 'banking/bank_backend.dart';
+import 'banking/managed_bank_service.dart';
 import 'security/database_keys.dart';
 import 'security/secure_vault.dart';
 import 'security/portable_backup.dart';
@@ -33,7 +39,13 @@ class AppController extends ChangeNotifier {
     this._isDemo,
     this._clock,
     this._vault,
-  );
+    ManagedBankService? localBankService,
+  ) : _localBankService =
+          localBankService ??
+          ManagedBankService(
+            vault: _vault,
+            directory: p.join(_directory, 'bank-connector'),
+          );
 
   final String _directory;
   FinanceRepository _repository;
@@ -42,15 +54,34 @@ class AppController extends ChangeNotifier {
   String? _recoveredOrigin;
   final DateTime Function() _clock;
   final SecureVault _vault;
+  final ManagedBankService _localBankService;
+  bool get usesLocalBankService => _backendConfig?['managed'] == true;
+  Future<bool> get hasLocalBankSetup => _localBankService.configured;
   BankBackend? _backend;
   Map<String, dynamic>? _backendConfig;
   String? _pendingBankSession;
   BankConnectionPreview? _bankPreview;
+  ({
+    BankConnectionPreview preview,
+    Set<String> keys,
+    String signature,
+    BankImportDuplicateReview review,
+  })?
+  _bankImportReview;
   List<String> _recoverableBankIds = [];
+  List<BankConnectionReview> _connectionReview = [];
   List<BankSyncState> _bankStates = [];
   Map<String, String> _bankNames = {};
+  Set<String> _authorizedBankIds = {};
+  Map<String, String> get authorizedBankConnections => _isDemo
+      ? const {}
+      : Map.unmodifiable({
+          for (final id in _authorizedBankIds) id: bankConnectionName(id),
+        });
   List<BankSyncState> get bankConnections =>
       List.unmodifiable(_bankStates.where((state) => state.enabled));
+  bool isBankConnectionExcluded(String id) =>
+      _bankStates.any((state) => state.connectionId == id && state.excluded);
   String bankConnectionName(String id) =>
       _bankNames[id] ?? 'Saved bank connection';
   Future<Object?>? _bankOperation;
@@ -62,6 +93,8 @@ class AppController extends ChangeNotifier {
   String? get backendUrl => _backend?.endpoint.toString();
   bool get databaseEncrypted => true;
   bool get bankLinked => !_isDemo && _bankStates.any((s) => s.enabled);
+  bool isBankAccountSelectionPending(String id) =>
+      _bankPreview?.connectionId == id;
   bool get hasPendingBankConnection =>
       !_isDemo &&
       (_pendingBankSession != null ||
@@ -78,6 +111,8 @@ class AppController extends ChangeNotifier {
   }
 
   int _generation = 0;
+  int _entriesGeneration = 0;
+  DateTime? _lastRefreshDay;
   bool _disposed = false;
   bool _closed = false;
   Future<void>? _closeFuture;
@@ -85,6 +120,7 @@ class AppController extends ChangeNotifier {
   bool loading = false;
   bool saving = false;
   bool loadingMore = false;
+  bool searching = false;
   String? error;
   ReportPeriod period = ReportPeriod.last30Days;
   String? accountId;
@@ -94,6 +130,10 @@ class AppController extends ChangeNotifier {
   List<LedgerEntry> entries = const [];
   List<ScheduledItem> scheduledItems = const [];
   List<CategoryRule> categoryRules = const [];
+  SpendingGoalsSummary? spendingGoals;
+  bool spendingGoalsLoading = false;
+  String? spendingGoalsError;
+  int _spendingGoalsGeneration = 0;
   InsightsBundle? insights;
   bool insightsLoading = false;
   String? insightsError;
@@ -178,8 +218,14 @@ class AppController extends ChangeNotifier {
     required String directory,
     bool? demo,
     DateTime? now,
+    DateTime Function()? clock,
     SecureVault? vault,
+    ManagedBankService? localBankService,
   }) async {
+    if (now != null && clock != null) {
+      throw ArgumentError('Provide either a fixed time or a clock, not both.');
+    }
+    final currentTime = clock ?? (now == null ? DateTime.now : () => now);
     await Directory(directory).create(recursive: true);
     final preferences = File(p.join(directory, 'preferences.json'));
     var sample = true;
@@ -261,13 +307,14 @@ class AppController extends ChangeNotifier {
       key.fillRange(0, key.length, 0);
     }
     try {
-      if (sample) await repository.seedDemo(now ?? DateTime.now());
+      if (sample) await repository.seedDemo(currentTime());
       final controller = AppController._(
         directory,
         repository,
         sample,
-        now == null ? DateTime.now : () => now,
+        currentTime,
         secureVault,
+        localBankService,
       );
       controller._recoveredWorkspaceId = recoveredId;
       controller._recoveredOrigin = recoveredOrigin;
@@ -299,7 +346,11 @@ class AppController extends ChangeNotifier {
   Future<void> refresh({bool captureSnapshot = false}) async {
     if (_closed) return;
     final generation = ++_generation;
+    final entryGeneration = ++_entriesGeneration;
+    final refreshDay = calendarDate(now);
+    final filterAccount = accountId, filterSearch = search;
     final repository = _repository;
+    searching = false;
     loading = true;
     loadingMore = false;
     error = null;
@@ -334,8 +385,12 @@ class AppController extends ChangeNotifier {
         return;
       final results = await Future.wait<Object>([
         repository.getAccounts(),
-        repository.report(range, accountId: accountId),
-        repository.transactions(range, accountId: accountId, search: search),
+        repository.report(range, accountId: filterAccount),
+        repository.transactions(
+          range,
+          accountId: filterAccount,
+          search: filterSearch,
+        ),
         repository.getBankSyncStates(),
         repository.listScheduledItems(),
         repository.listCategoryRules(),
@@ -343,12 +398,23 @@ class AppController extends ChangeNotifier {
       if (_closed || generation != _generation) return;
       accounts = List.unmodifiable(results[0] as List<Account>);
       report = results[1] as CashflowReport;
-      final page = results[2] as LedgerPage;
-      entries = List.unmodifiable(page.entries);
-      hasMore = page.hasMore;
+      _lastRefreshDay = refreshDay;
+      if (entryGeneration == _entriesGeneration) {
+        final page = results[2] as LedgerPage;
+        entries = List.unmodifiable(page.entries);
+        hasMore = page.hasMore;
+      }
       _bankStates = List.unmodifiable(results[3] as List<BankSyncState>);
       scheduledItems = List.unmodifiable(results[4] as List<ScheduledItem>);
       categoryRules = List.unmodifiable(results[5] as List<CategoryRule>);
+      // Goals always use the whole current month across accounts. Search and
+      // report-filter changes can reuse them until financial data or day changes.
+      if (captureSnapshot ||
+          spendingGoals == null ||
+          spendingGoalsLoading ||
+          calendarDate(spendingGoals!.throughDate) != calendarDate(now)) {
+        await loadSpendingGoals();
+      }
       if (!_closed && generation == _generation && _insightsRequested) {
         await loadInsights();
       }
@@ -357,11 +423,18 @@ class AppController extends ChangeNotifier {
         error = _message(exception);
         // Never present a previous filter's figures as the failed query's data.
         report = const CashflowReport();
-        entries = const [];
-        hasMore = false;
+        _lastRefreshDay = null;
+        if (entryGeneration == _entriesGeneration) {
+          entries = const [];
+          hasMore = false;
+        }
         insights = null;
         insightsLoading = false;
         insightsError = _message(exception);
+        ++_spendingGoalsGeneration;
+        spendingGoals = null;
+        spendingGoalsLoading = false;
+        spendingGoalsError = _message(exception);
       }
     } finally {
       if (!_closed && generation == _generation) {
@@ -383,31 +456,85 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
+  bool _currentEntriesRequest(
+    int view,
+    int query,
+    FinanceRepository repository,
+  ) =>
+      !_closed &&
+      view == _generation &&
+      query == _entriesGeneration &&
+      identical(repository, _repository);
+
   Future<void> setSearch(String value) async {
-    if (search == value.trim()) return;
+    if (_closed || search == value.trim()) return;
     search = value.trim();
-    await refresh();
+    // Date rollover can change report ranges and monthly goals. Keep the
+    // ordinary full refresh for that boundary, not for each search keystroke.
+    if (_lastRefreshDay != calendarDate(now)) {
+      await refresh();
+      return;
+    }
+    final view = _generation, query = ++_entriesGeneration;
+    final repository = _repository;
+    final range = DateRange.forPeriod(period, now);
+    final filterAccount = accountId, filterSearch = search;
+    searching = true;
+    loadingMore = false;
+    entries = const [];
+    hasMore = false;
+    error = null;
+    _notify();
+    try {
+      final page = await repository.transactions(
+        range,
+        accountId: filterAccount,
+        search: filterSearch,
+      );
+      if (!_currentEntriesRequest(view, query, repository)) return;
+      entries = List.unmodifiable(page.entries);
+      hasMore = page.hasMore;
+    } catch (exception) {
+      if (_currentEntriesRequest(view, query, repository)) {
+        error = _message(exception);
+        entries = const [];
+        hasMore = false;
+      }
+    } finally {
+      if (_currentEntriesRequest(view, query, repository)) {
+        searching = false;
+        _notify();
+      }
+    }
   }
 
   Future<void> loadMore() async {
-    if (_closed || loading || loadingMore || !hasMore) return;
-    final generation = _generation;
+    if (_closed || loading || searching || loadingMore || !hasMore) return;
+    // A page offset belongs to one date window. Rebase after midnight rather
+    // than appending a shifted window to yesterday's first page.
+    if (_lastRefreshDay != calendarDate(now)) {
+      await refresh();
+      return;
+    }
+    final view = _generation, query = _entriesGeneration;
+    final repository = _repository;
     loadingMore = true;
     _notify();
     try {
-      final page = await _repository.transactions(
+      final page = await repository.transactions(
         DateRange.forPeriod(period, now),
         accountId: accountId,
         search: search,
         offset: entries.length,
       );
-      if (_closed || generation != _generation) return;
+      if (!_currentEntriesRequest(view, query, repository)) return;
       entries = List.unmodifiable([...entries, ...page.entries]);
       hasMore = page.hasMore;
     } catch (exception) {
-      if (!_closed && generation == _generation) error = _message(exception);
+      if (_currentEntriesRequest(view, query, repository))
+        error = _message(exception);
     } finally {
-      if (!_closed && generation == _generation) {
+      if (_currentEntriesRequest(view, query, repository)) {
         loadingMore = false;
         _notify();
       }
@@ -530,6 +657,61 @@ class AppController extends ChangeNotifier {
     }
     return result;
   }
+
+  Future<TaxProfile?> getTaxProfile(int year) =>
+      _workspaceRead((repository) => repository.getTaxProfile(year));
+
+  Future<TaxIncomeSummary> getTaxIncome(int year) =>
+      _workspaceRead((repository) => repository.getTaxIncome(year));
+
+  Future<void> saveTaxProfile(TaxProfile profile) {
+    validateTaxProfile(profile);
+    return _mutate(() => _repository.saveTaxProfile(profile));
+  }
+
+  Future<void> deleteTaxProfile(int year) =>
+      _mutate(() => _repository.deleteTaxProfile(year));
+
+  Future<void> loadSpendingGoals() async {
+    if (_closed) return;
+    final request = ++_spendingGoalsGeneration;
+    final generation = _generation;
+    spendingGoalsLoading = true;
+    spendingGoalsError = null;
+    _notify();
+    try {
+      final result = await _workspaceRead(
+        (repository) => repository.loadSpendingGoals(now),
+      );
+      if (!_closed &&
+          request == _spendingGoalsGeneration &&
+          generation == _generation) {
+        spendingGoals = result;
+      }
+    } catch (exception) {
+      if (!_closed &&
+          request == _spendingGoalsGeneration &&
+          generation == _generation) {
+        spendingGoals = null;
+        spendingGoalsError = _message(exception);
+      }
+    } finally {
+      if (!_closed && request == _spendingGoalsGeneration) {
+        spendingGoalsLoading = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> saveSpendingGoal(String category, int limitMinor) => _mutate(
+    () => _repository.saveSpendingGoal(
+      category: category,
+      limitMinor: limitMinor,
+    ),
+  );
+
+  Future<void> deleteSpendingGoal(String category) =>
+      _mutate(() => _repository.deleteSpendingGoal(category));
 
   void retainInsights() {
     ++_insightsObservers;
@@ -920,12 +1102,19 @@ class AppController extends ChangeNotifier {
 
   void _clearWorkspaceView() {
     ++_generation;
+    ++_entriesGeneration;
+    _lastRefreshDay = null;
+    searching = false;
     accountId = null;
     search = '';
     accounts = const [];
     entries = const [];
     scheduledItems = const [];
     categoryRules = const [];
+    ++_spendingGoalsGeneration;
+    spendingGoals = null;
+    spendingGoalsLoading = false;
+    spendingGoalsError = null;
     ++_insightsGeneration;
     insights = null;
     insightsLoading = false;
@@ -937,6 +1126,9 @@ class AppController extends ChangeNotifier {
     report = const CashflowReport();
     hasMore = false;
     _bankStates = [];
+    _authorizedBankIds = {};
+    _connectionReview = [];
+    _bankImportReview = null;
     bankSyncError = null;
     syncWarnings = [];
   }
@@ -993,6 +1185,13 @@ class AppController extends ChangeNotifier {
         // New connection is already usable; keep it even if closing the old one
         // reports an error. Neither database is deleted on a mode switch.
         await previous.close();
+        // Opening in Sample mode intentionally does not launch the connector.
+        // Start it when entering personal data and refresh its ephemeral port.
+        if (!demo && usesLocalBankService) {
+          _backend?.close();
+          _backend = null;
+          await _restoreBackend();
+        }
       } finally {
         if (wasRecovered && !switched) {
           if (_backend != previousBackend) _backend?.close();
@@ -1030,6 +1229,27 @@ class AppController extends ChangeNotifier {
       if (!['sandbox', 'production'].contains(values['environment'])) {
         throw const FormatException('Invalid bank workspace.');
       }
+      _backendConfig = values;
+      if (values['managed'] == true && !_isDemo) {
+        final endpoint = await _localBankService.start();
+        if (endpoint.environment != values['environment'] ||
+            endpoint.instanceId != values['instanceId'] ||
+            endpoint.pairingKey != values['pairingKey']) {
+          throw const BankConnectionException(
+            'The local connector identity changed. Existing bank history was kept separate.',
+          );
+        }
+        final updated = {...values, 'url': endpoint.url};
+        await runVaultTransaction(_vault, (scoped) async {
+          if (await scoped.read(_backendSetting) != saved) {
+            throw const BankConnectionException(
+              'Bank settings changed in another Lantern window. Restart to load them.',
+            );
+          }
+          await scoped.write(_backendSetting, jsonEncode(updated));
+        });
+        values['url'] = endpoint.url;
+      }
       _backend = BankBackend(
         values['url'] as String,
         values['pairingKey'] as String,
@@ -1043,9 +1263,11 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       _backend?.close();
       _backend = null;
-      _backendConfig = null;
-      _pendingBankSession = null;
-      bankSyncError = 'The saved backend configuration cannot be read. Re-enter its address and pairing key. Your financial records are unchanged.';
+      if (!usesLocalBankService) _backendConfig = null;
+      _pendingBankSession = _backendConfig?['pendingSession'] as String?;
+      bankSyncError = usesLocalBankService
+          ? 'Lantern could not start its local bank connector. Your saved bank connections and transactions were kept. Retry the connector from Bank sync.'
+          : 'The saved connector settings cannot be read. Review Advanced connector settings. Your financial records are unchanged.';
     }
   }
 
@@ -1093,21 +1315,78 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> configureBankBackend(
+  Future<void> configureBankBackend(String url, String pairingKey) =>
+      _runBank(() => _configureBankBackend(url, pairingKey));
+
+  Future<void> configureLocalBank({
+    required String clientId,
+    required String secret,
+  }) => _runBank(() async {
+    if (_backendConfig != null && !usesLocalBankService) {
+      throw const BankConnectionException(
+        'An existing connector is already configured. Keep using it to preserve its bank connections.',
+      );
+    }
+    await _localBankService.configure(clientId: clientId, secret: secret);
+    final endpoint = await _localBankService.start();
+    _requirePersonal();
+    await _configureBankBackend(
+      endpoint.url,
+      endpoint.pairingKey,
+      managed: true,
+    );
+  });
+
+  Future<void> retryLocalBank() => _runBank(() async {
+    if (_backendConfig != null && !usesLocalBankService) {
+      throw const BankConnectionException(
+        'Keep using the connector already associated with this workspace.',
+      );
+    }
+    final endpoint = await _localBankService.start();
+    _requirePersonal();
+    await _configureBankBackend(
+      endpoint.url,
+      endpoint.pairingKey,
+      managed: true,
+    );
+  });
+
+  Future<void> _configureBankBackend(
     String url,
-    String pairingKey,
-  ) => _runBank(() async {
+    String pairingKey, {
+    bool managed = false,
+  }) async {
     final next = BankBackend(url, pairingKey.trim());
     FinanceRepository? stagedRepository;
+    FinanceRepository? previousRepository;
     try {
       final environment = await next.check();
+      final instanceId = next.instanceId!;
       _requirePersonal();
-      if (next.endpoint != _backend?.endpoint &&
+      final sameBackend =
+          ((managed && usesLocalBankService) ||
+              next.endpoint.toString() == _backendConfig?['url']) &&
+          instanceId == _backendConfig?['instanceId'] &&
+          environment == _backendConfig?['environment'];
+      if (!sameBackend &&
           (_pendingBankSession != null || _bankPreview != null)) {
         throw const BankConnectionException(
-          'Complete or cancel the pending authorization before changing the backend.',
+          'Complete or cancel the pending authorization before changing the service address, identity or environment.',
+          code: 'BACKEND_AUTHORIZATION_PENDING',
         );
       }
+      // Preflight may recover an already-authorized remote connection, but does
+      // not start a new Link session. Failure must preserve local settings.
+      final labels = await next.connectionLabels();
+      final checkedEnvironment = await next.check();
+      if (checkedEnvironment != environment || next.instanceId != instanceId) {
+        throw const BankConnectionException(
+          'The private service changed during setup. No settings were saved. Check the service and try again.',
+          code: 'BACKEND_IDENTITY_CHANGED',
+        );
+      }
+      _requirePersonal();
       final targetPath = _pathFor(_directory, false, environment: environment);
       if (targetPath != databasePath) {
         final key = await DatabaseKeyManager(_vault).keyForDatabase(
@@ -1127,57 +1406,180 @@ class AppController extends ChangeNotifier {
       final hasImportedHistory = (await target.getAccounts()).any(
         (a) => a.isLinked,
       );
+      final known = (await target.getBankSyncStates())
+          .where((state) => state.enabled)
+          .map((state) => state.connectionId)
+          .toSet();
       final bindingKey = 'cashflow.bank_workspace.v1.$environment';
       final binding = await _vault.read(bindingKey);
-      if (hasImportedHistory && binding != next.instanceId) {
+      if (hasImportedHistory && binding != instanceId) {
         throw const BankConnectionException(
           'This workspace already has history from a different private backend. Reuse the original backend so duplicate account history cannot be mixed in.',
+          code: 'BACKEND_WORKSPACE_MISMATCH',
         );
       }
+      if (stagedRepository != null) await _settleAutomaticBackups();
       _requirePersonal();
-      await _vault.write(bindingKey, next.instanceId!);
       final settings = <String, dynamic>{
+        if (managed) 'managed': true,
         'url': next.endpoint.toString(),
         'pairingKey': pairingKey.trim(),
         'environment': environment,
-        'instanceId': next.instanceId,
-        if (next.endpoint == _backend?.endpoint && _pendingBankSession != null)
+        'instanceId': instanceId,
+        if (sameBackend && _pendingBankSession != null)
           'pendingSession': _pendingBankSession,
       };
-      await _vault.write(_backendSetting, jsonEncode(settings));
-      _requirePersonal();
-      if (stagedRepository != null) {
-        await _settleAutomaticBackups();
-        final previous = _repository;
-        _repository = stagedRepository;
-        stagedRepository = null;
-        _clearWorkspaceView();
-        await previous.close();
+      await _commitBackendSettings(
+        bindingKey: bindingKey,
+        instanceId: instanceId,
+        expectedBinding: binding,
+        settings: settings,
+        onCommitted: () {
+          // No awaits between the final lifecycle check and adopting all state.
+          // close() therefore cannot leave a persisted new service orphaned.
+          if (stagedRepository != null) {
+            previousRepository = _repository;
+            _repository = stagedRepository!;
+            stagedRepository = null;
+            _clearWorkspaceView();
+          }
+          _backend?.close();
+          _backend = next;
+          _backendConfig = settings;
+          _pendingBankSession = settings['pendingSession'];
+          _bankPreview = null;
+          _bankNames = {..._bankNames, ...labels};
+          _authorizedBankIds = labels.keys.toSet();
+          _recoverableBankIds = labels.keys
+              .where((id) => !known.contains(id))
+              .toList();
+          syncWarnings = {
+            if (environment == 'sandbox') 'Sandbox connection: simulated bank data, not your real accounts.',
+            ...next.connectionWarnings,
+          }.toList();
+        },
+      );
+      // The save has committed. Cleanup/view errors must not claim that the old
+      // settings are still active or prompt the user to repeat authorization.
+      try {
+        await previousRepository?.close();
+      } catch (_) {
+        syncWarnings = [
+          ...syncWarnings,
+          'Service settings were saved, but the previous workspace could not close cleanly. Restart Lantern before continuing.',
+        ];
       }
-      _backend?.close();
-      _backend = next;
-      _backendConfig = settings;
-      _pendingBankSession = settings['pendingSession'];
-      _bankPreview = null;
-      _recoverableBankIds = [];
-      syncWarnings = environment == 'sandbox'
-          ? ['Sandbox connection: simulated bank data, not your real accounts.']
-          : [];
       await refresh(captureSnapshot: true);
-      await _discoverConnections();
     } catch (_) {
       await stagedRepository?.close();
       if (_backend != next) next.close();
       rethrow;
     }
+  }
+
+  Future<void> _commitBackendSettings({
+    required String bindingKey,
+    required String instanceId,
+    required String? expectedBinding,
+    required Map<String, dynamic> settings,
+    required void Function() onCommitted,
+  }) => runVaultTransaction(_vault, (scopedVault) async {
+    final previous = <String, String?>{
+      bindingKey: await scopedVault.read(bindingKey),
+      _backendSetting: await scopedVault.read(_backendSetting),
+    };
+    if (previous[bindingKey] != expectedBinding ||
+        !_matchesSavedBackend(previous[_backendSetting])) {
+      throw const BankConnectionException(
+        'Bank settings changed in another Lantern window. Restart this window to load the saved connection before changing it.',
+        code: 'BACKEND_SETTINGS_CHANGED',
+      );
+    }
+    final desired = <String, String>{
+      bindingKey: instanceId,
+      _backendSetting: jsonEncode(settings),
+    };
+    final attempted = <String>[];
+    try {
+      for (final entry in desired.entries) {
+        if (entry.value == previous[entry.key]) continue;
+        attempted.add(entry.key); // A failed write may still have persisted.
+        await scopedVault.write(entry.key, entry.value);
+      }
+      for (final entry in desired.entries) {
+        if (await scopedVault.read(entry.key) != entry.value) {
+          throw const SecureStorageException();
+        }
+      }
+      _requirePersonal();
+      onCommitted();
+    } catch (_) {
+      var restored = true;
+      for (final key in attempted.reversed) {
+        try {
+          final current = await scopedVault.read(key);
+          if (current == previous[key]) continue;
+          if (current != desired[key]) {
+            // Never overwrite a different setting written by another process.
+            restored = false;
+            continue;
+          }
+          final old = previous[key];
+          if (old == null) {
+            await scopedVault.delete(key);
+          } else {
+            await scopedVault.write(key, old);
+          }
+        } catch (_) {
+          restored = false;
+        }
+      }
+      for (final entry in previous.entries) {
+        try {
+          if (await scopedVault.read(entry.key) != entry.value)
+            restored = false;
+        } catch (_) {
+          restored = false;
+        }
+      }
+      if (!restored) {
+        _backend?.close();
+        _backend = null;
+        throw const BankConnectionException(
+          'Service settings could not be saved or fully restored in the device secure store. Bank sync is paused. Keep the existing secure-store files, unlock your device and resolve its storage problem before reconnecting. Your transaction records were not changed.',
+          code: 'BACKEND_SETTINGS_RECOVERY_REQUIRED',
+        );
+      }
+      rethrow;
+    }
   });
 
+  bool _matchesSavedBackend(String? saved) {
+    if (saved == null) return _backendConfig == null;
+    if (_backendConfig == null) return false;
+    try {
+      final decoded = jsonDecode(saved);
+      return decoded is Map<String, dynamic> &&
+          mapEquals(decoded, _backendConfig);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _persistBankSession(String? session) async {
-    final settings = {..._backendConfig!}..remove('pendingSession');
+    final config = _backendConfig!;
+    final settings = {...config}..remove('pendingSession');
     if (session != null) settings['pendingSession'] = session;
-    await _vault.write(_backendSetting, jsonEncode(settings));
-    _backendConfig = settings;
-    _pendingBankSession = session;
+    await _commitBackendSettings(
+      bindingKey: 'cashflow.bank_workspace.v1.${config['environment']}',
+      instanceId: config['instanceId'] as String,
+      expectedBinding: config['instanceId'] as String,
+      settings: settings,
+      onCommitted: () {
+        _backendConfig = settings;
+        _pendingBankSession = session;
+      },
+    );
   }
 
   Future<void> _discoverConnections() async {
@@ -1186,19 +1588,213 @@ class AppController extends ChangeNotifier {
     final labels = await _backend!.connectionLabels();
     final ids = labels.keys;
     _requirePersonal();
-    _bankNames = labels;
+    _bankNames = {..._bankNames, ...labels};
+    _authorizedBankIds = labels.keys.toSet();
     syncWarnings = {
       if (bankEnvironment == 'sandbox')
         'Sandbox connection: simulated bank data, not your real accounts.',
       ..._backend!.connectionWarnings,
     }.toList();
     final known = (await _repository.getBankSyncStates())
-        .where((s) => s.enabled)
+        .where((s) => s.enabled || s.excluded)
         .map((s) => s.connectionId)
         .toSet();
     _recoverableBankIds = ids.where((id) => !known.contains(id)).toList();
     _notify();
   }
+
+  Future<List<BankConnectionReview>> reviewBankConnections() => _runBank(
+    () async {
+      if (_backend == null)
+        throw const BankConnectionException('Set up bank sync first.');
+      await _verifyBackend();
+      final remote = await _backend!.reviewConnections();
+      final local = {
+        for (final state in await _repository.getStoredBankConnections())
+          state.id: state,
+      };
+      _requirePersonal();
+      final allIds = {...remote.map((row) => row.id), ...local.keys};
+      final remoteById = {for (final row in remote) row.id: row};
+      _authorizedBankIds = remoteById.keys.toSet();
+      String institutionFor(String id) =>
+          (remoteById[id]?.institution ??
+                  local[id]?.institution ??
+                  bankConnectionName(id))
+              .trim()
+              .toLowerCase();
+      Set<String> namesFor(String id) => {
+        ...?remoteById[id]?.accounts.map(
+          (row) => row.name.trim().toLowerCase(),
+        ),
+        ...?local[id]?.accounts.map((row) => row.name.trim().toLowerCase()),
+      }..remove('');
+      _connectionReview = allIds.map((id) {
+        final live = remoteById[id], saved = local[id];
+        // Old releases did not save provider identity metadata. If a revoked
+        // connection cannot refresh it, offer a manual comparison of matching
+        // saved account names at the same named institution. Never auto-hide.
+        final candidates = {
+          ...?live?.duplicateConnectionIds,
+          if (live == null || live.error != null)
+            for (final other in allIds)
+              if (other != id &&
+                  institutionFor(id) != 'saved bank connection' &&
+                  institutionFor(id) != 'connected bank' &&
+                  institutionFor(id).isNotEmpty &&
+                  institutionFor(id) == institutionFor(other) &&
+                  namesFor(id).intersection(namesFor(other)).isNotEmpty)
+                other,
+        };
+        return BankConnectionReview(
+          id: id,
+          institution:
+              live?.institution ?? saved?.institution ?? bankConnectionName(id),
+          accounts: live?.accounts ?? const [],
+          savedAccounts: saved?.accounts ?? const [],
+          enabled: saved?.enabled ?? false,
+          authorizationPresent: live != null,
+          excluded: saved?.excluded ?? false,
+          lastSuccessAt: saved?.lastSuccessAt,
+          duplicateConnectionIds: candidates.toList(),
+          error:
+              live?.error ??
+              (live == null
+                  ? 'This saved connection is unavailable in the connector. Its history remains on this device.'
+                  : null),
+        );
+      }).toList();
+      for (final row in remote) {
+        _bankNames[row.id] = row.institution;
+      }
+      return List.unmodifiable(_connectionReview);
+    },
+  );
+
+  Future<void> excludeDuplicateBank(String duplicateId, String keepId) =>
+      _runBank(() async {
+        final reviewed = _connectionReview.where(
+          (row) => row.id == duplicateId,
+        );
+        if (reviewed.isEmpty ||
+            !reviewed.single.duplicateConnectionIds.contains(keepId)) {
+          throw const BankConnectionException(
+            'Refresh and review the matching accounts before excluding a duplicate.',
+          );
+        }
+        await _repository.excludeDuplicateBankConnection(
+          duplicateId: duplicateId,
+          keepId: keepId,
+        );
+        if (reviewed.single.savedAccounts.any((row) => row.id == accountId))
+          accountId = null;
+        _recoverableBankIds.remove(duplicateId);
+        if (_bankPreview?.connectionId == duplicateId) _bankPreview = null;
+        await refresh(captureSnapshot: true);
+      });
+
+  void _requireReviewedReplacement(String previousId, String replacementId) {
+    final previous = _connectionReview.where((row) => row.id == previousId);
+    final replacement = _connectionReview.where(
+      (row) => row.id == replacementId,
+    );
+    if (previousId == replacementId ||
+        previous.isEmpty ||
+        replacement.isEmpty ||
+        previous.single.excluded ||
+        previous.single.savedAccounts.isEmpty ||
+        !previous.single.duplicateConnectionIds.contains(replacementId) ||
+        replacement.single.excluded ||
+        replacement.single.savedAccounts.isNotEmpty) {
+      throw const BankConnectionException(
+        'Refresh Manage bank connections and review the old and replacement accounts first.',
+      );
+    }
+  }
+
+  Future<BankConnectionPreview> previewBankReplacement(
+    String previousId,
+    String replacementId,
+  ) => _runBank(() async {
+    _requireReviewedReplacement(previousId, replacementId);
+    if (_backend == null)
+      throw const BankConnectionException('Set up bank sync first.');
+    await _verifyBackend();
+    final preview = await _backend!.preview(replacementId);
+    _requirePersonal();
+    return preview;
+  });
+
+  Future<void> replaceBankConnection(
+    String previousId,
+    BankConnectionPreview preview,
+    Set<String> accountKeys, {
+    Map<String, AccountKind> accountKinds = const {},
+  }) => _runBank(() async {
+    _requireReviewedReplacement(previousId, preview.connectionId);
+    if (_backend == null)
+      throw const BankConnectionException('Set up bank sync first.');
+    final allowed = preview.accounts
+        .where((account) => account.currency == 'USD')
+        .map((account) => account.accountKey)
+        .toSet();
+    if (accountKeys.isEmpty || !allowed.containsAll(accountKeys)) {
+      throw const BankConnectionException(
+        'Select at least one supported replacement account.',
+      );
+    }
+    await _verifyBackend();
+    // Fetch first, without enabling or importing the new Item locally. A
+    // network failure cannot hide the old balances or leave two copies active.
+    final batch = await _backend!.sync(
+      BankSyncState(
+        connectionId: preview.connectionId,
+        enabled: true,
+        selectedAccountKeys: Set.of(accountKeys),
+        selectedAccountKinds: Map.of(accountKinds),
+      ),
+      now,
+    );
+    _requirePersonal();
+    final ownsPending = _bankPreview?.connectionId == preview.connectionId;
+    await _repository.replaceBankConnection(
+      previousId: previousId,
+      batch: batch,
+      accountKeys: accountKeys,
+      accountKinds: accountKinds,
+    );
+    _recoverableBankIds.remove(preview.connectionId);
+    _recoverableBankIds.remove(previousId);
+    if (_connectionReview.any(
+      (row) =>
+          row.id == previousId &&
+          row.savedAccounts.any((saved) => saved.id == accountId),
+    ))
+      accountId = null;
+    syncWarnings = {...syncWarnings, ...batch.warnings}.toList();
+    try {
+      if (ownsPending) {
+        await _persistBankSession(null);
+        _bankPreview = null;
+      }
+    } finally {
+      if (!_closed) await refresh(captureSnapshot: true);
+    }
+  });
+
+  Future<void> restoreExcludedBank(String id) => _runBank(() async {
+    if (_backend == null)
+      throw const BankConnectionException('Set up bank sync first.');
+    await _verifyBackend();
+    final remote = await _backend!.connections();
+    _requirePersonal();
+    await _repository.restoreExcludedBankConnection(
+      id,
+      resumeSync: remote.contains(id),
+    );
+    await refresh(captureSnapshot: true);
+    await _discoverConnections();
+  });
 
   Future<void> _verifyBackend() async {
     final environment = await _backend!.check();
@@ -1230,7 +1826,12 @@ class AppController extends ChangeNotifier {
 
   Future<Uri> beginBankReconnect(String connectionId) => _runBank(() async {
     if (_backend == null ||
-        !_bankStates.any((s) => s.enabled && s.connectionId == connectionId)) {
+        !(_bankStates.any(
+              (s) => s.enabled && !s.excluded && s.connectionId == connectionId,
+            ) ||
+            _connectionReview.any(
+              (s) => s.id == connectionId && !s.excluded,
+            ))) {
       throw const BankConnectionException(
         'Choose an existing connected bank to repair.',
       );
@@ -1240,6 +1841,7 @@ class AppController extends ChangeNotifier {
         'Complete or cancel the existing authorization first.',
       );
     await _verifyBackend();
+    _bankPreview = null;
     final session = await _backend!.beginLink(reconnectId: connectionId);
     _requirePersonal();
     await _persistBankSession(session.id);
@@ -1255,7 +1857,28 @@ class AppController extends ChangeNotifier {
     if (_bankPreview != null) return _bankPreview;
     BankConnectionPreview? result;
     if (_pendingBankSession != null) {
-      result = await _backend!.completeLink(_pendingBankSession!);
+      try {
+        result = await _backend!.completeLink(_pendingBankSession!);
+      } on BankConnectionException catch (error) {
+        if (error.code != 'BANK_CONNECTION_REMOVED') rethrow;
+        // A durable removal receipt proves this precise pending session belonged
+        // to a removed Item, including after a lost DELETE reply or app restart.
+        try {
+          await _persistBankSession(null);
+        } catch (_) {
+          throw const BankConnectionException(
+            'This bank was already disconnected, but unfinished setup could not be cleared from secure storage. Resolve the secure-storage problem and choose Cancel unfinished setup.',
+            code: 'BANK_REMOVED_SETUP_CLEANUP_PENDING',
+          );
+        }
+        _bankPreview = null;
+        _bankImportReview = null;
+        await _discoverConnections();
+        throw const BankConnectionException(
+          'This bank was already disconnected. Its unfinished setup has now been cleared; saved history and your other banks are unchanged.',
+          code: 'BANK_CONNECTION_REMOVED',
+        );
+      }
     } else {
       await _discoverConnections();
       if (_recoverableBankIds.isNotEmpty)
@@ -1263,12 +1886,102 @@ class AppController extends ChangeNotifier {
     }
     _requirePersonal();
     _bankPreview = result;
+    if (result != null) _rememberAuthorizedBank(result);
     return result;
+  });
+
+  Future<List<BankStoredConnection>> _bankImportMatches(
+    BankConnectionPreview preview,
+    Set<String> accountKeys,
+  ) async {
+    final saved = await _repository.getStoredBankConnections();
+    // Updating the selection of the very same already-imported Item is not a
+    // new copy. An excluded Item still requires the explicit Restore workflow.
+    if (saved.any(
+      (row) =>
+          row.id == preview.connectionId &&
+          !row.excluded &&
+          row.accounts.isNotEmpty,
+    ))
+      return const [];
+    final selected = preview.accounts.where(
+      (account) => accountKeys.contains(account.accountKey),
+    );
+    String normalize(String value) => value.trim().toLowerCase();
+    bool named(String value) =>
+        value.isNotEmpty &&
+        value != 'connected bank' &&
+        value != 'saved bank connection';
+    return saved.where((row) {
+      if (row.id == preview.connectionId || row.excluded) return false;
+      if (preview.duplicateConnectionIds.contains(row.id) &&
+          (row.enabled || row.accounts.isNotEmpty))
+        return true;
+      final institution = normalize(row.institution);
+      if (!named(institution) || row.accounts.isEmpty) return false;
+      final names =
+          row.accounts.map((account) => normalize(account.name)).toSet()
+            ..remove('');
+      return selected.any(
+        (account) =>
+            normalize(account.institution) == institution &&
+            names.contains(normalize(account.name)),
+      );
+    }).toList()..sort((a, b) => a.id.compareTo(b.id));
+  }
+
+  String _bankImportSignature(List<BankStoredConnection> matches) => jsonEncode(
+    matches
+        .map(
+          (row) => [
+            row.id,
+            row.institution,
+            row.enabled,
+            row.excluded,
+            (row.accounts.map((account) => [account.id, account.name]).toList()
+              ..sort((a, b) => a.first.compareTo(b.first))),
+          ],
+        )
+        .toList(),
+  );
+
+  /// Returns a one-use, in-memory review for this preview and exact selection.
+  /// Matching generic names only require human review; they never auto-exclude.
+  Future<BankImportDuplicateReview?> reviewBankImport(
+    Set<String> accountKeys,
+  ) => _runBank(() async {
+    _bankImportReview = null;
+    final preview = _bankPreview;
+    if (preview == null ||
+        accountKeys.isEmpty ||
+        !preview.accounts
+            .map((a) => a.accountKey)
+            .toSet()
+            .containsAll(accountKeys)) {
+      throw const BankConnectionException(
+        'Load and select the authorized accounts first.',
+      );
+    }
+    final matches = await _bankImportMatches(preview, accountKeys);
+    _requirePersonal();
+    if (matches.isEmpty) return null;
+    final review = BankImportDuplicateReview(
+      connectionId: preview.connectionId,
+      matches: matches,
+    );
+    _bankImportReview = (
+      preview: preview,
+      keys: Set.unmodifiable(accountKeys),
+      signature: _bankImportSignature(matches),
+      review: review,
+    );
+    return review;
   });
 
   Future<void> confirmBankConnection(
     Set<String> accountKeys, {
     Map<String, AccountKind> accountKinds = const {},
+    BankImportDuplicateReview? duplicateReview,
   }) => _runBank(() async {
     final preview = _bankPreview;
     if (preview == null || _backend == null)
@@ -1284,6 +1997,21 @@ class AppController extends ChangeNotifier {
         'Select at least one supported account.',
       );
     await _verifyBackend();
+    final matches = await _bankImportMatches(preview, accountKeys);
+    final binding = _bankImportReview;
+    if (matches.isNotEmpty &&
+        (binding == null ||
+            !identical(duplicateReview, binding.review) ||
+            !identical(preview, binding.preview) ||
+            !setEquals(accountKeys, binding.keys) ||
+            _bankImportSignature(matches) != binding.signature)) {
+      throw const BankConnectionException(
+        'These accounts may match saved bank accounts that still count in your totals, including disconnected banks. Review the matches and confirm they are separate accounts, or use Manage bank connections to replace the saved connection. Nothing new was imported.',
+        code: 'DUPLICATE_REVIEW_REQUIRED',
+      );
+    }
+    // An acknowledgment cannot become a persistent or reusable duplicate bypass.
+    _bankImportReview = null;
     await _repository.saveBankConnectionSelection(
       preview.connectionId,
       accountKeys: accountKeys,
@@ -1374,11 +2102,101 @@ class AppController extends ChangeNotifier {
     await syncBanks(force: true);
   }
 
+  /// Stop just this bank locally before revoking access. Saved balances,
+  /// transactions, cursors and duplicate exclusions remain intact.
+  Future<void> disconnectBankConnection(String id) => _runBank(() async {
+    final backend = _backend;
+    if (backend == null)
+      throw const BankConnectionException('Set up bank sync first.');
+    if (!_authorizedBankIds.contains(id) &&
+        !_bankStates.any((state) => state.connectionId == id) &&
+        !_connectionReview.any((row) => row.id == id)) {
+      throw const BankConnectionException(
+        'Refresh the bank list before removing this connection.',
+      );
+    }
+    await _verifyBackend();
+    _requirePersonal();
+    await _repository.disconnectBank(id);
+    try {
+      final removed = await backend.disconnect(id);
+      _requirePersonal();
+      _authorizedBankIds.remove(id);
+      _recoverableBankIds.remove(id);
+      final ownsPreview = _bankPreview?.connectionId == id;
+      if (ownsPreview) _bankPreview = null;
+      // Never cancel another bank's unfinished authorization.
+      if (_pendingBankSession != null &&
+          removed.removedSessionIds.contains(_pendingBankSession)) {
+        try {
+          await _persistBankSession(null);
+        } catch (_) {
+          throw const BankConnectionException(
+            'Bank access was removed, but its unfinished setup could not be cleared from secure storage. Resolve the secure-storage problem, then choose Cancel unfinished setup. Other banks and saved records are unchanged.',
+            code: 'BANK_REMOVED_SETUP_CLEANUP_PENDING',
+          );
+        }
+      }
+      _connectionReview = [];
+    } on BankConnectionException catch (error) {
+      if (error.code == 'BANK_REMOVED_SETUP_CLEANUP_PENDING') rethrow;
+      throw BankConnectionException(
+        'Updates for this bank are paused. ' + error.message + ' Retry Disconnect bank to finish removing its access. Your other banks and saved records are unchanged.',
+        code: error.code,
+      );
+    } finally {
+      if (!_closed) await refresh();
+    }
+  });
+
+  Future<BankConnectionDiagnostics> diagnoseBankConnection(String id) =>
+      _runBank(() async {
+        final backend = _backend;
+        if (backend == null)
+          throw const BankConnectionException('Set up bank sync first.');
+        await _verifyBackend();
+        final result = await backend.diagnose(id);
+        _requirePersonal();
+        return result;
+      });
+
+  /// Reuse already-shared accounts without creating a second authorization.
+  Future<BankConnectionPreview> previewExistingBankAccounts(String id) =>
+      _runBank(() async {
+        final backend = _backend;
+        if (backend == null)
+          throw const BankConnectionException('Set up bank sync first.');
+        if (_pendingBankSession != null || _bankPreview != null)
+          throw const BankConnectionException(
+            'Complete or cancel the unfinished account selection first.',
+          );
+        await _verifyBackend();
+        final preview = await backend.preview(id);
+        _requirePersonal();
+        _bankPreview = preview;
+        _rememberAuthorizedBank(preview);
+        return preview;
+      });
+
+  void _rememberAuthorizedBank(BankConnectionPreview preview) {
+    _authorizedBankIds.add(preview.connectionId);
+    final institution = preview.accounts.firstOrNull?.institution;
+    if (institution != null && institution.trim().isNotEmpty) {
+      _bankNames[preview.connectionId] = institution;
+    }
+  }
+
   Future<void> disconnectBank() => _runBank(() async {
     if (_backend == null) return;
     await _verifyBackend();
     try {
       final remoteIds = await _backend!.connections();
+      if (_backend!.connectionWarnings.isNotEmpty) {
+        throw const BankConnectionException(
+          'Some unfinished bank authorization could not be checked. No banks were disconnected and the setup was kept. Complete or cancel the unfinished setup and retry; if recovery is still unresolved, disconnect the listed banks individually.',
+          code: 'UNRESOLVED_BANK_AUTHORIZATION',
+        );
+      }
       for (final id in remoteIds) {
         await _backend!.disconnect(id);
         _requirePersonal();
@@ -1390,6 +2208,8 @@ class AppController extends ChangeNotifier {
       await _persistBankSession(null);
       _bankPreview = null;
       _recoverableBankIds = [];
+      _authorizedBankIds = {};
+      _connectionReview = [];
     } finally {
       if (!_closed) await refresh(captureSnapshot: true);
     }
@@ -1405,6 +2225,7 @@ class AppController extends ChangeNotifier {
   Future<void> _close() async {
     _closed = true;
     ++_generation;
+    ++_spendingGoalsGeneration;
     _backend?.close();
     try {
       await _bankOperation;
@@ -1417,7 +2238,11 @@ class AppController extends ChangeNotifier {
       /* The caller receives the mutation failure; closing still releases SQL. */
     }
     await _settleAutomaticBackups();
-    await _repository.close();
+    try {
+      await _localBankService.close();
+    } finally {
+      await _repository.close();
+    }
   }
 
   @override

@@ -1,8 +1,274 @@
-# Verification status — December 4–5, 2026
+# Verification status - December 10, 2026
 
 Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements below
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
+
+## 0.6.1 automatic self-employment income - December 10, 2026
+
+The complete WSL official Dart/Flutter MCP suite passed **478 tests, zero
+failures, five Windows-specific skips**, with clean lib/test analysis.
+Fourteen added regressions cover automatic business income and refresh,
+business expenses reducing both bases once, personal deduction separation,
+manual annual income replacement, tax thresholds and wage caps, inactive
+manual overrides, strict v1/v2 profile compatibility, encrypted restore,
+save/reopen, and the one-click correction for a saved zero manual profit.
+
+Responsive synthetic previews were inspected at 390 and 1280 pixels. Enabling
+self-employment for the fixture's $60,000 recorded income produces $8,477.73
+of self-employment tax without entering profit. Adding $5,000 of business
+expenses produces $55,000 of profit and $7,771.25 of SE tax; later income
+refreshes both figures without rewriting the saved profile.
+
+Evidence: `outputs/validation/dart-mcp-wsl-v061-final.json` and its event file;
+`outputs/previews/tax-auto-390.png` and `tax-auto-1280.png`.
+The native Windows focused MCP suite passed **63 tests, zero failures or
+skips**, including the updated calculation/profile/repository checks and all
+five Windows protected-storage checks, with clean focused analysis. Evidence:
+`outputs/validation/dart-mcp-windows-v061-final.json`. Native bindings and the
+database schema are unchanged; the 0.6.0 release-runtime probe below is historical,
+not a newly executed probe for this patch.
+All checks use temporary synthetic records. No personal database or real bank
+credentials were opened. The existing state/year coverage limits still apply.
+
+## 0.6.0 offline annual tax estimates - December 9, 2026
+
+The complete WSL official Dart/Flutter MCP suite passed **464 tests, zero
+failures, five Windows-specific skips**, with clean lib/test analysis. The
+native Windows focused suite passed **52 tests, zero failures or skips**,
+including all new tax calculation/storage tests and the five Windows vault
+checks. All fixtures were temporary and synthetic; no personal financial
+database or live bank credentials were opened.
+
+The 56 new tax checks cover independently sourced 2025/2026 federal brackets,
+California published schedules/examples, deduction replacement, per-authority
+overpayments, unsupported-state propagation, optional per-spouse SE wage caps,
+Additional Medicare thresholds, surcharge/credit separation and exact amounts.
+They also cover encrypted profile persistence, v8-to-v9 migration preserving
+bank metadata and ledger identity, reserved-object rollback, malformed data,
+portable backup/restore, signed income reversals, valid/stale splits, pending
+and review exclusions, duplicate-bank exclusions and calendar-year boundaries.
+
+Responsive widget checks pass at 390 and 1280 pixels. The reviewed screenshots
+are generated from synthetic figures. Workflow tests cover save/reopen/reset,
+live income refresh, explicit manual income replacement, unsaved navigation,
+canceled year selection, inactive invalid inputs and unavailable current-year
+rules. A federal overpayment remains separate from a California bill.
+
+Resolved during verification: manual annual income previously retained an
+additional-income amount, canceled dropdown changes could mislabel the active
+year, inactive inputs could block calculation, and tax-card controls needed
+their own Material ancestor. The final full run includes these corrections.
+
+Evidence: `outputs/validation/dart-mcp-wsl-v060-final.json`,
+`dart-mcp-windows-v060-final.json`, `dart-mcp-tax-storage.json`,
+`dart-mcp-tax-calculations.json`, and their referenced event files.
+
+The isolated Windows release probe also passed **1/1** through MCP: real DPAPI,
+stable isolated storage paths, SQLCipher, schema-v9 reopening, exact balances,
+app-local C++/database DLLs and temporary-fixture cleanup. The test helper now
+accepts an explicit, bounded module-inspection window so its normal automatic
+exit cannot race DLL enumeration. Standalone report mode still exits normally.
+Evidence: `dart-mcp-packaging-v060.json` and
+`portable-runtime-probe-v060.json`. No normal consumer application was launched
+during these checks.
+
+Tax estimates are not return preparation: automatic ordinary-income coverage
+is federal/California plus the documented zero-ordinary-income states for
+2025/2026. Other states require a manual amount; unmodeled credits, deductions,
+local/investment taxes and residency cases are disclosed in the app and guide.
+
+## 0.5.2 bank controls, planning and performance - December 7, 2026
+
+The complete WSL official Dart/Flutter MCP run passed **408 tests, zero failures,
+five Windows-specific skips**, with clean lib/test analysis. The final native
+Windows focused run passed **35 tests, zero failures or skips**, covering
+protected storage, managed connector lifecycle, bank recovery, scoped allocation
+queries and bounded HTTP responses. The complete connector suite using the
+bundled Windows Node 24.23.0 passed **108 tests**; the WSL connector run passed 107.
+
+The Windows release storage probe passed with a clean exit: actual DPAPI
+round-trip in an isolated synthetic profile, pinned legacy storage path and
+shared vault lock, SQLCipher, schema-v8 reopening, an exact 8,766-cent balance,
+and complete temporary-fixture cleanup. A loaded-module audit confirmed all
+three Microsoft C++ runtimes and SQLCipher came from the probe folder, with no
+loaded vanilla SQLite. The report-mode development probe now exits itself after
+writing its completed result; MCP inspection mode remains available separately.
+
+Coverage added in this pass includes:
+
+- Targeted disconnect, incorrect acknowledgments, retry after a lost HTTP
+  response, encrypted-vault reopening and cleanup after app restart. Other banks,
+  saved balances and transaction/classification identities remain intact.
+- Relinking disconnected saved accounts, atomic replacement rollback, and
+  one-use separate-account confirmations bound to the reviewed selection.
+  Canceling that review keeps the picker open. Unresolved global-disconnect
+  recovery preserves both pending setup and known authorizations.
+- Read-only missing-account diagnostics: strict response identity/counts,
+  incomplete versus empty results, redacted support fields and explicit
+  follow-up account selection without automatic reauthorization.
+- Search/refresh/pagination races, workspace changes and midnight rollover.
+  Search retains valid overview/goals/insights and does not run unrelated reads.
+- Exact equivalence between scoped and canonical allocations, including invalid
+  or stale splits, refunds, pending/review flags, retired rows, excluded duplicate
+  accounts, date/account filters and category detail pagination.
+- Exact 32 MiB HTTP body limits, retry after oversized responses, multibyte text
+  and malformed UTF-8 rejection.
+- Temporary 30/90/180-day cash scenarios: one-account scope, recurrence/skips,
+  exact bounded amounts, day-end cash buffers, editing/refunds/reset/discard,
+  responsive layouts and chart pointer/date alignment. No scenario writes data.
+- Direct glass wiping, ignition/extinguishing effects, rotated hit regions,
+  keyboard/accessibility controls, pause/idle/reduced-motion behavior and
+  continuous rain drift. Six cache-refinement image comparisons were identical.
+
+All financial fixtures and bank providers were synthetic. No personal database
+or live bank credentials were opened. The one-time live account diagnostic still
+requires the owner's explicit authorization; no exact upstream loan-availability
+cause or successful real loan sync is claimed. No new paid Plaid product,
+database migration, shared cloud service or dependency was introduced.
+Removal receipts are bounded additive metadata inside the existing encrypted
+connector vault; old vaults remain compatible.
+
+Measured repository, byte-buffer and lantern workloads are documented with
+before/after values and limitations in [PERFORMANCE.md](PERFORMANCE.md).
+Short-range reports improve substantially; broad reports retain the original
+path. A paired broad SQL sample was 4.2% slower, and no universal speedup is
+claimed. Headless drawing-command measurements are not Windows GPU/FPS results.
+
+Evidence in outputs/validation: dart-mcp-wsl-v052-final.json,
+dart-mcp-windows-v052-final.json, backend-windows-v052.log,
+portable-runtime-probe-v052-final.json, windows-runtime-modules-v052.json,
+dart-mcp-bank-relink-final.json, dart-mcp-allocation-final.json,
+dart-mcp-buffer-rollover-scenario.json and the named performance receipts.
+Consumer ZIP/runtime integrity is recorded separately in consumer-package-v052.json.
+
+This remains a Windows preview. Mobile devices, clean second-PC installation,
+release signing and actual institution access were not newly verified.
+
+## 0.5.1 physical lantern controls — December 7, 2026
+
+The complete WSL official Dart/Flutter MCP run passed **295 tests, zero failures,
+five Windows-specific skips**, with clean analysis of lib/test. The focused
+motion and control runs also passed (9 motion tests and 10 UI tests).
+
+Coverage includes rotating/moving hit regions, wheel turns, scrolling, keyboard
+and accessibility actions, second-pointer rejection, cancellation, short-dialog
+dragging, background/hidden pause, reduced motion, flame fade and idle shutdown. A reproduced idle-wind defect now
+passes: turning the crown restarts weather while the control is still held.
+Motion checks cover bounds, long randomized runs and 30/60/120 Hz consistency.
+Rendered previews were inspected at 390 and 1280 pixels, plus animation frames;
+the weather fills the scene without vertical seams. Particle counts and renderer
+caches are bounded. This is functional verification, not a native GPU benchmark.
+
+This update changes the decorative lantern only: no database schema, bank
+configuration, credential paths, account-import logic or dependencies changed.
+The native security/backend results below apply to the unchanged 0.5.0 code;
+they are not claimed as newly rerun checks for 0.5.1. No personal data was opened.
+
+Evidence in outputs/validation: dart-mcp-wsl-v051-final.json,
+dart-mcp-lantern-motion-refinement.json and dart-mcp-lantern-physical-controls.json.
+Windows package verification is recorded separately in consumer-package-v051.json.
+The user's Monterey loan remains absent from Plaid's account-selection screen;
+this release does not claim to resolve that upstream availability issue.
+
+## 0.5.0 bank recovery, spending and lantern checks — December 6, 2026
+
+The final WSL official Dart/Flutter MCP run passed **284 tests, zero failures,
+five platform-specific skips**, with clean analysis of lib/test. Native Windows
+focused MCP checks passed **15 tests, zero failures or skips**. The complete
+backend suite using the bundled Windows Node 24.23.0 passed **69 tests**.
+
+The separate Windows release probe passed **1/1**: actual DPAPI round-trip,
+stable original vault location and lock, SQLCipher, schema-v8 reopening,
+exact 8,766-cent balance, bundled Microsoft runtimes, no loaded vanilla SQLite,
+and synthetic-fixture cleanup.
+
+New regression coverage includes:
+- $25 savings plus $10,000 debt = -$9,975 net worth; lender credits retain their sign.
+- Loan-only balance refresh with null cursor, transaction-download failure after
+  partial pages, preserved pending history, stale cursor rejection and safe retries.
+- Duplicate identity false positives, saved-public-token retries, metadata-save
+  rollback, per-bank failures, and no automatic heuristic account merging.
+- Atomic explicit replacement of a broken connection by an already-authorized
+  duplicate; late import failure rolls back selection, balances and exclusion.
+- Reversible duplicate exclusion from accounts, reports, goals and historical
+  chart values; raw transactions and per-account observations remain available.
+- Schema6-to8 migration, reserved-object rollback, custom-object preservation,
+  encrypted backups and narrow review of uncertain legacy loan proceeds.
+- 3-/6-month boundaries, short months, leap years, DST, graph bucket alignment,
+  category refunds, monthly spending progress, split allocations, and protected
+  manual/rule categories.
+- Storm-lantern drag bounds, controls, reduced motion, hidden/background pause,
+  and disposal; previews inspected at 390 and 1280 pixels.
+- The complete run reproduced an autocomplete overlay blocking Save; suggestions
+  now avoid the dialog footer, with an explicit one-click-save regression.
+
+Windows backend tests include live-writer exclusion, process-crash lock recovery,
+simultaneous recovery attempts, tampered/wrong-key/legacy lock refusal, and
+encrypted connection/session persistence between separate installation folders.
+All bank fixtures use fake providers; no personal database or real credentials
+were used.
+
+Evidence in outputs/validation: dart-mcp-wsl-v05-final.json,
+dart-mcp-windows-focused-v05.json, dart-mcp-packaging-v05.json,
+portable-runtime-probe-v05.json, backend-windows-v05.log, and consumer-package-v05.json.
+Individual feature receipts and 390/1280 previews are retained alongside these.
+
+Limits: live provider loan coverage still requires user authorization;
+no mobile native build or app-store submission was performed. Replacing a
+connection in Manage requires a new Item already authorized at the connector.
+Old unique history is retained but excluded, not guessed into the replacement.
+Legacy empty credential locks are never automatically assumed stale.
+This is a Windows preview; test results are not a guarantee of defect-free software.
+
+## 0.4.0 local connector checks — December 6, 2026
+
+WSL Ubuntu, Flutter 3.50.2 / Dart 3.14.2, Node 24.23.0. The complete official
+Dart/Flutter MCP run passed **203 tests, 0 failed, 5 platform-specific tests
+skipped**. MCP analysis of `lib` and `test` reported no errors. After the final
+sample-to-personal startup fix and native fixture isolation, the focused MCP
+run passed **25 tests, 0 failed, 0 skipped**, including the added app-controller
+reopen test. The Node backend suite passed **30 tests, 0 failed**.
+
+Coverage includes real loopback HTTP and Node subprocess startup/shutdown,
+stable connector identity and keys across restarts, API-secret rotation,
+sample-to-personal workspace switching, early process exit, missing runtime,
+orphaned encrypted vault protection, multi-window settings conflicts, protected
+settings rollback, abandoned HTTP-response cleanup, browser retry/resume,
+explicit account selection, mobile setup limitations, and backup retention.
+The full suite found and reproduced a non-Windows rotation defect: hard-link
+publication left the original old backup behind. Exclusive no-replace moves
+now pass both retention and existing-file preservation checks.
+
+Evidence: `outputs/validation/dart-mcp-checks.json` and its test event file,
+`outputs/validation/dart-mcp-focused.json`, `final-mcp-console.log`,
+`lifecycle-mcp-console.log`, and the generated
+`outputs/previews/local-bank-setup-390.png`.
+
+**Windows verification:** all **18 focused native app tests** and all **30
+backend tests using the bundled Node 24.23.0 executable** passed. The separate
+release-probe MCP test passed (1/1): real DPAPI round-trip, original vault path,
+shared lock, SQLCipher 4.20.0 / OpenSSL 4.1.0, schema v6 reopening, exact 8,766-cent
+balance, app-local Microsoft runtime DLLs, and cleanup of synthetic fixtures.
+No vanilla SQLite library was loaded. Probe compilation plus isolated packaging
+took 69.5 seconds on this machine.
+
+The first broad Windows MCP analyzer timed out before running tests; it is not
+reported as a pass. The targeted native run and release probe above then passed.
+The Windows build helper now disables Flutter's optional remote version check,
+after that check attempted an unrelated SDK-wide Git history fetch.
+
+Native evidence: `dart-mcp-windows-focused-v04.json`,
+`backend-windows-v04.log`, `dart-mcp-packaging.json`,
+`portable-runtime-probe.json`, `node-runtime-v04.json`, and
+`windows-release-probe-build-v04.log` in `outputs/validation`. WSL reports are
+preserved as `dart-mcp-wsl-v04.json` and
+`dart-mcp-wsl-lifecycle-v04.json`.
+
+**Release limits:** all checks use synthetic fixtures. No live bank was linked,
+no real Plaid secret was used, and no personal financial database was opened.
+Apple and Android native behavior was not exercised. The existing 0.3.0
+download does not contain these changes. This 0.4.0 package is a preview.
 
 ## 0.3.0 completed checks — December 5
 

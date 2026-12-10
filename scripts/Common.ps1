@@ -18,7 +18,8 @@ $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
 
 function Invoke-FlutterChecked {
     param([Parameter(Mandatory)][string[]] $FlutterArguments)
-    & $flutterExecutable @FlutterArguments
+    # Building with the installed SDK must not fetch its full upstream history.
+    & $flutterExecutable --no-version-check @FlutterArguments
     if ($LASTEXITCODE -ne 0) {
         throw "Flutter failed ($LASTEXITCODE): $($FlutterArguments -join ' ')"
     }

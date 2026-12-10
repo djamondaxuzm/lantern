@@ -143,11 +143,17 @@ test('failed vault persistence rolls back in-memory mutations and does not retur
   assert.equal((await f.request('/v1/link', {method: 'POST', body: {}})).status, 200);
 });
 
-test('not-ready history gives a retryable error without an unusable empty cursor', async t => {
+test('not-ready history refreshes balances without an unusable empty ledger cursor', async t => {
   const f = await fixture(t, {handlers: {'/transactions/sync': async () => page({next_cursor: '', transactions_update_status: 'NOT_READY'})}});
   const result = await f.sync();
-  assert.equal(result.body.error.code, 'PRODUCT_NOT_READY');
-  assert.equal(result.body.nextCursor, undefined);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.transactionsSynced, false);
+  assert.equal(result.body.historyStatus, 'TRANSACTIONS_UNAVAILABLE');
+  assert.equal(result.body.nextCursor, null);
+  assert.equal(result.body.accounts[0].balanceMinor, 100025);
+  assert.deepEqual(result.body.accounts[0].transactions, []);
+  assert.deepEqual(result.body.accounts[0].removedTransactionIds, []);
+  assert.match(result.body.warnings.join(' '), /Saved history and its sync position were kept/);
 });
 
 test('authenticated request rate is bounded before more provider operations can run', async t => {
@@ -214,4 +220,29 @@ test('expired unfinished authorizations keep recovery evidence and warn before r
   assert.equal(recovered.body.connections.length, 0);
   assert.match(recovered.body.warnings[0], /Plaid dashboard/);
   assert.ok(Object.hasOwn(f.vault.state.sessions, start.body.sessionId));
+});
+
+test('graceful drain waits for credential persistence and rejects later operations', {timeout: 10000}, async t => {
+  const f = await fixture(t, {connected: false});
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const save = f.vault.save.bind(f.vault);
+  f.vault.save = async () => { entered.resolve(); await release.promise; await save(); };
+  const linking = f.request('/v1/link', {method: 'POST', body: {}});
+  await entered.promise;
+  let finished = false;
+  const draining = f.server.drainBankOperations().then(() => { finished = true; });
+  try {
+    const rejected = await f.request('/v1/status');
+    assert.equal(rejected.status, 503);
+    assert.equal(rejected.body.error.code, 'STOPPING');
+    assert.equal(finished, false);
+  } finally {
+    release.resolve();
+  }
+  const linked = await linking;
+  assert.equal(linked.status, 200);
+  await draining;
+  assert.equal(finished, true);
+  assert.ok(f.vault.state.sessions[linked.body.sessionId]);
 });

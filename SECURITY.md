@@ -44,14 +44,81 @@ malware already running as the signed-in user.
 
 ## Bank-connection boundary
 
-The app stores the private backend address and pairing credential in the OS
-vault. Plaid developer secrets and bank access tokens stay on that backend.
+The app stores the connector address and pairing credential in the OS vault.
+For the app-managed Windows connector, the user's own Plaid client ID and API
+secret, random pairing key, and credential-vault encryption key are also kept
+in that device's protected OS vault. They are passed to the bundled child
+process over its private stdin pipe, never command arguments or plaintext
+configuration files. The child performs Plaid requests and keeps bank access
+tokens in its encrypted credential vault. No shared developer secret ships
+with Lantern. Existing remote connectors continue to keep their API secrets
+outside the app.
 The pairing credential authorizes its holder to the backend's bank connections;
 this is a private single-owner service, not a multi-user hosted service.
 Remote connections require HTTPS; HTTP is allowed only for local loopback.
 See `BANK_SETUP.md` for the backend's separate Windows DPAPI protection and
 operational requirements. Local database encryption does not encrypt or secure
 an independently deployed backend by itself.
+
+## Connector updates, locks and duplicate review
+
+An ordinary update reuses the same support profile and OS-vault keys. The managed
+connector's encrypted credentials live under the profile's
+`data/bank-connector` directory, outside the extracted application package.
+Closing the old app before starting the new copy avoids competing writers.
+Neither an update nor a failed lock/decryption check resets bank tokens,
+unfinished authorization sessions, saved account choices or transaction cursors.
+A bank or Plaid can independently require authorization again; retaining local
+credentials cannot guarantee an external authorization will never expire.
+
+The Node credential vault uses a separate lock from the Windows DPAPI-store
+lock described above. On Windows its OS-owned guard is an exclusive named pipe;
+on Linux it is an abstract Unix socket. The bundled Node 24 runtime provides the
+supported IPC behavior. The guard name is derived from the canonical vault path,
+with Windows path case normalized, and is held until queued saves and close
+finish. The OS releases this guard when its owning process exits.
+
+The accompanying v2 `.lock` marker contains a strict protocol/version, guard
+kind, path-derived identity hash, random nonce and HMAC-SHA256 authentication
+using the existing vault key. It contains no API secret, access token or raw
+vault path. Publication uses a flushed staging file and no-replacement hard
+link. Recovery first acquires the OS guard, then verifies the authenticated
+marker and its exact file identity/bytes before removing it. A live writer,
+wrong key, changed marker, malformed record, legacy empty lock or unsupported
+publication operation causes failure without resetting the credential vault.
+Cleanup never blindly removes whichever file now occupies the marker path.
+A process crash may leave a staging file; it is not treated as credential data.
+
+Automatic crash-lock recovery is implemented only for Windows and Linux.
+Other platforms retain exclusive-file locking and fail closed on an existing
+lock; a pathname socket is not treated as an equivalent crash-safe guard.
+Do not delete a lock as a routine update or recovery instruction. These locks
+coordinate cooperating app versions, not malware already operating as the
+same OS user.
+
+Account identity metadata used for duplicate review is bounded and encrypted
+alongside the connector's Items: institution/account IDs, persistent IDs where
+supplied, names, account masks, types and subtypes. It is not a second balance or
+transaction store. The review API requires the existing pairing credential and
+returns account details and safe status messages, never access tokens. Stable
+account identifiers may reuse one known Item before exchange; heuristic overlaps
+or multiple authoritative matches require review instead of an arbitrary choice.
+
+Schema v7 adds local category spending goals; v8 adds explicit duplicate
+exclusions and updates the reserved reporting view. Both migrations validate
+their own reserved objects and run atomically, preserving existing ledger rows
+and keys. Goal amounts remain integer cents and do not change financial facts.
+Exclusion is a reporting/sync choice, not deletion: original accounts, history,
+classifications, cursors and encrypted bank authorization remain available.
+A confirmed restore can make that history count again. Exclusion never invokes
+Plaid token revocation, and it does not merge or transfer unique transactions
+between Items. An explicit already-authorized replacement is fetched and
+validated before one local transaction imports the new selection and excludes
+the old connection; failures preserve the old included data. A balance-only
+fallback cannot stand in for the first transaction import of checking, savings
+or card accounts during replacement. Loan-only replacement remains balance-only.
+These local records are included in encrypted database backups;
+the live connector credentials are still excluded.
 
 ## Upgrading an earlier plaintext database
 
@@ -104,7 +171,8 @@ in the OS-protected vault only, never in preferences, the ledger or the backup.
 Keep the passphrase separately for recovery on another device.
 
 Exports include ledger entries, account values, import receipts, schedules,
-indexes, views, and triggers in one transactionally consistent snapshot. The
+spending goals, duplicate exclusions, indexes, views, and triggers in one
+transactionally consistent snapshot. The
 encrypted manifest records format/schema versions, UTC creation time, workspace
 type and account/entry counts. Device keys and backend pairing credentials are
 outside the database and are never exported. Sample, Sandbox and personal
@@ -188,3 +256,19 @@ app artifacts, checks bundled C++ runtime paths and encrypted vault/database
 round trips, and stops only the process it launched. Build the normal main
 entry point again before producing a consumer release; never distribute the
 synthetic probe folder.
+
+### Bank removal and review metadata
+
+A targeted disconnect retains a bounded receipt in the existing encrypted
+connector vault so a lost HTTP response or app restart can safely finish local
+setup cleanup. At most 32 recent receipts and 256 KiB of receipt metadata are
+kept, with at most 512 session identifiers per receipt. They contain only
+connection/session identifiers and a removal timestamp, not access tokens,
+balances, account numbers or transactions. Existing vaults need no reset or
+version migration. A removed bank's saved financial history stays in the
+encrypted database until an explicit, supported data action changes it.
+
+Possible duplicate names never cause an automatic merge or exclusion. A
+separate-account confirmation is held only in memory and bound to the reviewed
+preview, selected accounts and matching saved identities; stale or fabricated
+acknowledgments are rejected before import.

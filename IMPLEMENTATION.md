@@ -38,6 +38,8 @@ Category rules change only categories. Provenance protects manual and file-defin
 - Portable backups are SQLCipher snapshots protected by a separate passphrase. Full authentication/schema/integrity checks precede restoring to a new file and new OS-vault key. Backend credentials are excluded. Restored copies are registered and selectable; source databases are preserved and bank syncing is disabled in recovered copies.
 - Desktop exports choose a folder and publish a uniquely named file without replacing existing files. Mobile exports use the system document provider. The interface exposes the final saved location.
 
+- Spending goals are optional local category limits for the current calendar month. Actual spending is summed from valid category allocations through today, with refunds offsetting spending; pending and unresolved entries are excluded. Goals do not create transactions or change balances. Their calculation deliberately ignores report date, search and account filters.
+
 ## Storage versions
 
 | Version | Additions |
@@ -48,6 +50,9 @@ Category rules change only categories. Provenance protects manual and file-defin
 | 4 | CSV replay receipts, recurring plans and skipped occurrences |
 | 5 | Category rules and per-transaction category provenance |
 | 6 | Semantic revisions, reconciliations, reviewed matches, category splits, guarded undo, OFX receipts, CSV mappings and observed net-worth history |
+| 7 | Optional calendar-month spending goals by category |
+| 8 | Reversible duplicate-bank exclusions and reporting-view filtering |
+| 9 | Encrypted annual tax profiles; existing financial records are preserved |
 
 Schema migrations are separate from plaintext-to-SQLCipher conversion. They preserve identity, rows, foreign keys and existing constraints; transactional validation refuses unsupported layouts. The schema-v3 account constraint widening preserves the original table definition, custom indexes/triggers/views and references. Later migrations add tables rather than rebuild the ledger.
 
@@ -94,7 +99,59 @@ sequenceDiagram
   DB-->>App: Updated balances, reports and review state
 ```
 
-The backend is for one household, not a multi-tenant public service. It holds developer secrets and encrypted access tokens, not a ledger cache. The app stores only its pairing credential in protected storage. HTTPS is mandatory except loopback development. Automatic foreground checks are throttled; provider refresh timing is not a guaranteed live bank feed.
+The backend is for one household, not a multi-tenant public service. It holds developer secrets and encrypted access tokens, not a ledger cache. Existing remote connections store only their pairing credential in protected storage. The Windows app-managed connector additionally stores the user's own Plaid configuration in the OS vault and passes it to a bundled child process over stdin; the app generates local keys, chooses a loopback port, and starts/stops that process automatically. HTTPS is mandatory except loopback development. Automatic foreground checks are throttled; provider refresh timing is not a guaranteed live bank feed.
+
+## Bank connection recovery and updates
+
+Normal app updates replace the application package, not its support directory.
+The app-managed connector keeps its encrypted Items, account identity metadata,
+and unfinished authorization sessions in the existing profile. Saved database
+selection, selected bank accounts, cursors and OS-vault credential identifiers
+remain stable. Portable backup restore is a separate offline recovery operation
+and does not recreate live authorization.
+
+The connector records bounded institution/account identifiers, names, masks,
+types and subtypes inside its encrypted credential vault. It does not persist
+account balances or transaction history there. Review requests fetch account
+details with at most four provider calls at once; a failed bank can still show
+its saved local accounts without hiding the other banks. Account and persistent
+IDs can establish a duplicate before public-token exchange, including when an
+unfinished exchange is retried. Name/mask matches are review suggestions only;
+ambiguous matches never silently choose an Item or revoke another authorization.
+
+Duplicate exclusions are local, reversible records. A confirmed exclusion pauses
+that connection's updates and filters its accounts and transactions out of active
+balances, reports, goals and forecasts. Raw account/transaction rows, cursors,
+category annotations and connector tokens remain saved. Restoring the connection
+includes those records again and may reintroduce double counting. Exclusion does
+not merge unique history into the connection being kept, and previously recorded
+net-worth observations are not rewritten. The keeper must already be included
+and successfully imported; chains of exclusions are rejected. For a broken old
+connection and an unimported authorized replacement, an explicit review fetches
+the new snapshot first, then saves its account selection, imports it and excludes
+the old connection in one transaction. A failed fetch or local commit leaves the
+old included balances and history unchanged. This path does not merge history.
+Replacement currently requires a new Item that is already authorized. It does
+not create a new authorization to replace a single revoked Item. Repair access
+remains the first route for that case; when Plaid cannot repair or reuse the
+existing Item, a separate explicit replacement-authorization flow is still
+needed. Lantern does not automatically create or revoke Items to bypass that
+provider state.
+
+Current account balances are validated separately from transaction deltas.
+Loans contribute signed debt balances without requesting unsupported loan
+transaction history. If a known provider error interrupts transaction retrieval,
+the app can commit fresh balances while preserving its previous ledger and
+cursor. Partial pages are discarded. A complete supported-account delta and its
+cursor are still committed together.
+
+The Node credential vault holds an OS-owned guard through reads, queued saves
+and final close. Windows uses an exclusive named pipe and Linux uses an abstract
+Unix socket. Both are released by the OS on process exit. An authenticated,
+versioned ownership marker permits recovery only for the same canonical vault
+path/key after the guard is acquired. Empty legacy or unknown markers are never
+guessed stale from timestamps or process IDs. Other platforms retain conservative
+exclusive-file locking without automatic crash-lock recovery; see SECURITY.md.
 
 ## Native security dependency
 
@@ -103,3 +160,15 @@ The Windows secure-storage plugin is narrowly vendored from version 4.2.2. Its d
 ## Verification
 
 Use the official Dart/Flutter MCP for analysis and tests. The fixture MCP operates only on temporary owned databases. Native probes use an isolated synthetic entry point and vault path; never launch the normal app unattended to test a migration. Always rebuild `lib/main.dart` after a probe before packaging. `VALIDATION.md` records results, benchmark limitations and remaining platform/provider work.
+
+## Annual tax estimates
+
+Schema v9 adds a strictly validated, bounded, versioned JSON profile per calendar year in the existing encrypted database. It does not alter ledger rows or connector credentials. All prior additive migrations and the tax-table migration share the existing atomic upgrade path; a reserved-object conflict rolls back the upgrade. Portable backups include tax profiles.
+
+Tax profile JSON v2 adds the self-employment income-source flag and explicit business-expense total without another database-schema migration. Strict v1 parsing preserves already-enabled self-employment profiles in manual mode, including intentional zero profits and wage inputs. Previously disabled self-employment profiles default to the automatic flow when enabled. New profiles default to automatic income. Reading an older profile does not rewrite it; saving writes v2, which is preserved by encrypted backup/restore.
+
+Tax income uses the same canonical ledger/allocation semantics as reports: signed income reversals and valid splits survive, while transfers, pending/review records, retired imports and excluded duplicate accounts do not count. The year query is independent of UI report filters. Profile/income requests use workspace identity guards; calculation itself is pure integer-cent arithmetic with pinned 2025/2026 rule sets. No network call or geolocation is needed.
+
+Automatic self-employment explicitly treats all selected annual income as the user's own business income. Recorded income plus additions, or a manual annual replacement, minus the entered business-expense total produces both the SE profit and the ordinary-income basis; the income is never added twice and those expenses are never deducted twice. Profit is floored at zero, with loss limitations disclosed. Personal standard/custom deductions do not reduce SE profit. Manual mode retains the per-spouse net-profit and wage-cap inputs for mixed-income households and ignores automatic-mode expenses. Resolved profit and applied expenses are returned with the estimate so the UI shows the basis used, rather than a stale saved income amount.
+
+The state registry distinguishes verified calculation, no general ordinary-income tax for the selected years, and an unknown state estimate requiring an explicit manual amount. Unknown is not zero. Separate federal/state balances prevent one authority's refund from concealing tax due to another.

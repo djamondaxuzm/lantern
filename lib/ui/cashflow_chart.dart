@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/models.dart';
+import '../domain/cashflow_series.dart';
 import 'ui_components.dart';
 
 class CashflowChart extends StatelessWidget {
@@ -19,7 +20,7 @@ class CashflowChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final buckets = _buckets(report.daily, range, now);
+    final series = CashflowSeries.fromDaily(report.daily, range, now);
     return Surface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -37,10 +38,16 @@ class CashflowChart extends StatelessWidget {
               _legend(teal, 'Income'),
               _legend(orange, 'Spending'),
               Text(
-                buckets.label,
+                series.intervalLabel,
                 style: const TextStyle(color: muted, fontSize: 12),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${formatDate(series.start)} – ${formatDate(series.lastIncludedDate)}'
+            '${series.hasPartialIntervals ? ' · Edge intervals cover only the selected dates.' : ''}',
+            style: const TextStyle(color: muted, fontSize: 12, height: 1.5),
           ),
           const SizedBox(height: 24),
           if (report.daily.isEmpty)
@@ -52,16 +59,16 @@ class CashflowChart extends StatelessWidget {
           else
             Semantics(
               label:
-                  '${formatMoney(report.incomeMinor)} income and ${formatMoney(report.expenseMinor)} net spending. ${buckets.label}.',
+                  '${formatMoney(report.incomeMinor)} income and ${formatMoney(report.expenseMinor)} net spending. ${series.intervalLabel}.',
               child: LayoutBuilder(
                 builder: (context, constraints) => SizedBox(
                   height: 210,
                   width: constraints.maxWidth,
                   child: CustomPaint(
                     painter: _FlowPainter(
-                      buckets.values,
+                      series.buckets,
                       Theme.of(context).textTheme.bodySmall?.fontFamily,
-                      monthly: buckets.label == 'Monthly totals',
+                      monthly: series.interval == FlowInterval.month,
                     ),
                   ),
                 ),
@@ -89,63 +96,9 @@ class CashflowChart extends StatelessWidget {
   );
 }
 
-class _Bucket {
-  _Bucket(this.date);
-  final DateTime date;
-  int income = 0;
-  int expense = 0;
-}
-
-class _Buckets {
-  const _Buckets(this.values, this.label);
-  final List<_Bucket> values;
-  final String label;
-}
-
-_Buckets _buckets(List<DailyFlow> daily, DateRange range, DateTime now) {
-  final end = range.endExclusive ?? DateTime(now.year, now.month, now.day + 1);
-  final start =
-      range.start ??
-      (daily.isEmpty
-          ? DateTime(now.year, now.month, 1)
-          : daily.map((d) => d.date).reduce((a, b) => a.isBefore(b) ? a : b));
-  final days = end.difference(start).inDays;
-  final monthly = days > 100;
-  final weekly = !monthly && days > 35;
-  DateTime key(DateTime date) => monthly
-      ? DateTime(date.year, date.month)
-      : weekly
-      ? DateTime(date.year, date.month, date.day - date.weekday + 1)
-      : DateTime(date.year, date.month, date.day);
-  final values = <DateTime, _Bucket>{};
-  var cursor = key(start);
-  // Bounded by the selected date span, never by transaction count.
-  while (cursor.isBefore(end)) {
-    values[cursor] = _Bucket(cursor);
-    cursor = monthly
-        ? DateTime(cursor.year, cursor.month + 1)
-        : DateTime(cursor.year, cursor.month, cursor.day + (weekly ? 7 : 1));
-  }
-  for (final day in daily) {
-    final bucket = values[key(day.date)];
-    if (bucket != null) {
-      bucket.income += day.incomeMinor;
-      bucket.expense += day.expenseMinor;
-    }
-  }
-  return _Buckets(
-    values.values.toList(),
-    monthly
-        ? 'Monthly totals'
-        : weekly
-        ? 'Weekly totals'
-        : 'Daily totals',
-  );
-}
-
 class _FlowPainter extends CustomPainter {
   _FlowPainter(this.buckets, this.fontFamily, {required this.monthly});
-  final List<_Bucket> buckets;
+  final List<FlowBucket> buckets;
   final String? fontFamily;
   final bool monthly;
 
@@ -161,11 +114,11 @@ class _FlowPainter extends CustomPainter {
     for (final bucket in buckets) {
       minimum = math.min(
         minimum,
-        math.min(bucket.income, bucket.expense).toDouble(),
+        math.min(bucket.incomeMinor, bucket.expenseMinor).toDouble(),
       );
       maximum = math.max(
         maximum,
-        math.max(bucket.income, bucket.expense).toDouble(),
+        math.max(bucket.incomeMinor, bucket.expenseMinor).toDouble(),
       );
     }
     maximum *= 1.12;
@@ -214,16 +167,12 @@ class _FlowPainter extends CustomPainter {
         );
       }
 
-      bar(buckets[i].income, center - barWidth - 1, teal);
-      bar(buckets[i].expense, center + 1, orange);
+      bar(buckets[i].incomeMinor, center - barWidth - 1, teal);
+      bar(buckets[i].expenseMinor, center + 1, orange);
     }
-    final indices = <int>{
-      0,
-      if (buckets.length > 3 && width > 260) buckets.length ~/ 2,
-      buckets.length - 1,
-    };
+    final indices = cashflowTickIndices(buckets.length, width);
     for (final index in indices) {
-      final date = buckets[index].date;
+      final date = buckets[index].start;
       const months = [
         'Jan',
         'Feb',
@@ -238,10 +187,10 @@ class _FlowPainter extends CustomPainter {
         'Nov',
         'Dec',
       ];
-      final multipleYears = buckets.first.date.year != buckets.last.date.year;
+      final multipleYears = buckets.first.start.year != buckets.last.start.year;
       final label = monthly
           ? '${months[date.month - 1]}${multipleYears ? ' ${date.year}' : ''}'
-          : '${date.month}/${date.day}';
+          : '${date.month}/${date.day}${multipleYears ? '/${(date.year % 100).toString().padLeft(2, '0')}' : ''}';
       final x = left + step * (index + .5);
       final text = TextPainter(
         text: TextSpan(
@@ -285,6 +234,9 @@ class _FlowPainter extends CustomPainter {
     }
     if (dollars.abs() >= 1000) {
       return '$sign\$${(dollars.abs() / 1000).toStringAsFixed(1)}k';
+    }
+    if (dollars.abs() < 10) {
+      return '$sign\$${dollars.abs().toStringAsFixed(2)}';
     }
     return '$sign\$${dollars.abs().round()}';
   }

@@ -124,4 +124,22 @@ void main() {
       expect(directory.listSync(), isEmpty);
     },
   );
+  test(
+    'publishing moves the source and preserves both files on collision',
+    () async {
+      final source = File(p.join(directory.path, 'source.csv'));
+      final destination = File(p.join(directory.path, 'destination.csv'));
+      await source.writeAsString('original backup');
+      await publishNewFileWithoutReplacement(source.path, destination.path);
+      expect(await source.exists(), false);
+      expect(await destination.readAsString(), 'original backup');
+      await source.writeAsString('new backup');
+      await expectLater(
+        publishNewFileWithoutReplacement(source.path, destination.path),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await source.readAsString(), 'new backup');
+      expect(await destination.readAsString(), 'original backup');
+    },
+  );
 }

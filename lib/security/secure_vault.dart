@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -13,6 +13,30 @@ abstract interface class SecureVault {
   Future<void> delete(String key);
 }
 
+/// Keeps related settings changes and any compensation under one lock.
+/// The scoped vault must only be used inside the awaited callback.
+abstract interface class TransactionalSecureVault implements SecureVault {
+  Future<T> transaction<T>(Future<T> Function(SecureVault vault) operation);
+}
+
+final _fallbackTransactions = Expando<Future<void>>();
+
+Future<T> runVaultTransaction<T>(
+  SecureVault vault,
+  Future<T> Function(SecureVault scopedVault) operation,
+) {
+  if (vault is TransactionalSecureVault) return vault.transaction(operation);
+  // Test/injected vaults have no platform storage to lock. Serialize callbacks
+  // sharing the same injected instance without changing the fixture interface.
+  final previous = _fallbackTransactions[vault] ?? Future<void>.value();
+  final result = previous.then((_) => operation(vault));
+  _fallbackTransactions[vault] = result.then<void>(
+    (_) {},
+    onError: (Object _, StackTrace _) {},
+  );
+  return result;
+}
+
 class SecureStorageException implements Exception {
   const SecureStorageException();
 
@@ -22,12 +46,11 @@ class SecureStorageException implements Exception {
       'Existing keys and records have not been reset.';
 }
 
-class PlatformSecureVault implements SecureVault {
+class PlatformSecureVault implements TransactionalSecureVault {
   PlatformSecureVault({FlutterSecureStorage? storage})
     : _storage =
           storage ??
           const FlutterSecureStorage(
-            // Never let a failed key unwrap silently erase the database key.
             aOptions: AndroidOptions(
               resetOnError: false,
               storageNamespace: 'cashflow_secure_v1',
@@ -36,26 +59,35 @@ class PlatformSecureVault implements SecureVault {
               accountName: 'dev.djamondaxuzm.cashflow',
               accessibility: KeychainAccessibility.unlocked_this_device,
             ),
-            // Active Windows storage is DPAPI at the pinned legacy support
-            // path. Never consult the ProductName-based old C++ backend.
             wOptions: WindowsOptions(useBackwardCompatibility: false),
           );
 
   final FlutterSecureStorage _storage;
 
-  Future<T> _protected<T>(Future<T> Function() action) async {
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function(SecureVault vault) operation,
+  ) async {
     await initializeAppStorage();
-    if (!Platform.isWindows) return action();
     final directory = await getStableApplicationSupportDirectory();
-    return WindowsVaultLock(directory.path).run(action);
+    // The existing lock uses dart:io file locks and also serializes this
+    // isolate. Use it on every supported platform so ordinary operations and
+    // multi-record updates share the same exclusion boundary.
+    return WindowsVaultLock(directory.path).run(() async {
+      final scoped = _UnlockedSecureVault(_storage);
+      try {
+        return await operation(scoped);
+      } finally {
+        await scoped.finish();
+      }
+    });
   }
 
   @override
   Future<String?> read(String key) async {
     try {
-      return await _protected(() => _storage.read(key: key));
+      return await transaction((vault) => vault.read(key));
     } catch (_) {
-      // Platform exception details can contain the credential or query.
       throw const SecureStorageException();
     }
   }
@@ -63,12 +95,7 @@ class PlatformSecureVault implements SecureVault {
   @override
   Future<void> write(String key, String value) async {
     try {
-      await _protected(() async {
-        await _storage.write(key: key, value: value);
-        if (await _storage.read(key: key) != value) {
-          throw const SecureStorageException();
-        }
-      });
+      await transaction((vault) => vault.write(key, value));
     } catch (_) {
       throw const SecureStorageException();
     }
@@ -77,14 +104,53 @@ class PlatformSecureVault implements SecureVault {
   @override
   Future<void> delete(String key) async {
     try {
-      await _protected(() async {
-        await _storage.delete(key: key);
-        if (await _storage.read(key: key) != null) {
-          throw const SecureStorageException();
-        }
-      });
+      await transaction((vault) => vault.delete(key));
     } catch (_) {
       throw const SecureStorageException();
     }
   }
+}
+
+/// Uses the already-held lock; calling PlatformSecureVault again here would
+/// deadlock. Never expose raw platform errors, which can include credentials.
+class _UnlockedSecureVault implements SecureVault {
+  _UnlockedSecureVault(this.storage);
+  final FlutterSecureStorage storage;
+  bool _active = true;
+  final List<Future<void>> _pending = [];
+
+  Future<T> _run<T>(Future<T> Function() operation) {
+    if (!_active) return Future<T>.error(const SecureStorageException());
+    final result = Future<T>.sync(operation).catchError(
+      (Object _, StackTrace _) => throw const SecureStorageException(),
+    );
+    _pending.add(
+      result.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+    );
+    return result;
+  }
+
+  Future<void> finish() async {
+    _active = false;
+    await Future.wait(_pending);
+  }
+
+  @override
+  Future<String?> read(String key) => _run(() => storage.read(key: key));
+
+  @override
+  Future<void> write(String key, String value) => _run(() async {
+    await storage.write(key: key, value: value);
+    if (await storage.read(key: key) != value) {
+      throw const SecureStorageException();
+    }
+  });
+
+  @override
+  Future<void> delete(String key) => _run(() async {
+    await storage.delete(key: key);
+    if (await storage.read(key: key) != null) {
+      throw const SecureStorageException();
+    }
+  });
 }

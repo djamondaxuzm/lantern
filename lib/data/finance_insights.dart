@@ -147,16 +147,19 @@ extension _InsightOperations on _Database {
   ) {
     final (where, params) = _filter(range, accountId);
     final category = dimension == InsightDimension.category;
-    final source = category ? 'ledger_allocations' : 'ledger_read';
+    final read = category
+        ? allocationRead(db, where, params)
+        : (cte: '', source: 'ledger_read', filter: where);
     final key = category ? 'category' : 'lower(trim(payee))';
     final label = category ? 'category' : 'MIN(trim(payee))';
     final identity = category ? 'ledger_id' : 'id';
     return db
         .select('''
+      ${read.cte}
       SELECT $key AS group_key,$label AS label,COUNT(DISTINCT $identity) AS count,
         SUM(CASE WHEN kind='income' THEN amount_minor ELSE 0 END) AS income,
         SUM(CASE WHEN kind='expense' THEN -amount_minor ELSE 0 END) AS expense
-      FROM $source WHERE $where AND is_pending=0 AND needs_review=0 AND kind!='transfer'
+      FROM ${read.source} WHERE ${read.filter} AND is_pending=0 AND needs_review=0 AND kind!='transfer'
       GROUP BY $key ORDER BY SUM(ABS(amount_minor)) DESC,group_key LIMIT 101
     ''', params)
         .map(
@@ -191,9 +194,27 @@ extension _InsightOperations on _Database {
         accountId,
         InsightDimension.merchant,
       );
+      final hasExcludedBanks = db
+          .select('SELECT 1 FROM bank_connection_exclusions LIMIT 1')
+          .isNotEmpty;
       final snapshots = db
           .select(
-            '''
+            hasExcludedBanks
+                ? '''
+        WITH recent AS (SELECT * FROM insight_snapshots WHERE day<=? ORDER BY day DESC LIMIT 3660)
+        SELECT s.day,s.captured_at,
+          SUM(CASE WHEN a.balance_minor>=0 THEN a.balance_minor ELSE 0 END) AS assets_minor,
+          SUM(CASE WHEN a.balance_minor<0 THEN -a.balance_minor ELSE 0 END) AS debts_minor,
+          COUNT(*) AS account_count,MIN(a.bank_retrieved_at) AS oldest_bank_balance_at,
+          SUM(CASE WHEN (a.bank_retrieved_at IS NOT NULL AND julianday(s.captured_at)-julianday(a.bank_retrieved_at)>=2)
+            OR(a.bank_retrieved_at IS NULL AND EXISTS(SELECT 1 FROM bank_accounts b WHERE b.account_id=a.account_id))
+            THEN 1 ELSE 0 END) AS stale_bank_count
+        FROM recent s JOIN insight_snapshot_accounts a ON a.day=s.day
+        WHERE NOT EXISTS(SELECT 1 FROM bank_accounts b JOIN bank_connection_exclusions x
+          ON x.connection_id=b.connection_id WHERE b.account_id=a.account_id)
+        GROUP BY s.day ORDER BY s.day
+      '''
+                : '''
         SELECT * FROM (SELECT * FROM insight_snapshots WHERE day<=? ORDER BY day DESC LIMIT 3660) ORDER BY day
       ''',
             [_date(now)],
@@ -283,10 +304,13 @@ extension _InsightOperations on _Database {
       args['accountId'] as String?,
     );
     final isCategory = dimension == InsightDimension.category;
+    final read = isCategory
+        ? allocationRead(db, where, params)
+        : (cte: '', source: 'ledger_read', filter: where);
     final select = isCategory
         ? '''
       SELECT ledger_id AS selected_id,SUM(amount_minor) AS included_amount
-      FROM ledger_allocations WHERE $where AND category=? AND is_pending=0 AND needs_review=0 AND kind!='transfer'
+      FROM ${read.source} WHERE ${read.filter} AND category=? AND is_pending=0 AND needs_review=0 AND kind!='transfer'
       GROUP BY ledger_id
     '''
         : '''
@@ -295,6 +319,7 @@ extension _InsightOperations on _Database {
     ''';
     final rows = db.select(
       '''
+      ${read.cte}
       SELECT l.*,s.included_amount,${_entryColumns('l')}
       FROM ($select) s JOIN ledger_read l ON l.id=s.selected_id
       ORDER BY l.occurred_on DESC,l.id DESC LIMIT ? OFFSET ?

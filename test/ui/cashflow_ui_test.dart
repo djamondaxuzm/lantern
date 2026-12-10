@@ -104,6 +104,12 @@ void main() {
         }
         if (page == 'Planning') {
           await _capture(tester, 'planning-${size.width.toInt()}.png');
+          await tester.tap(find.byKey(const ValueKey('try-cash-scenario')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('scenario-close')), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.byKey(const ValueKey('scenario-close')));
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('add-plan')));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
@@ -142,6 +148,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Set up bank sync'));
+      await tester.pumpAndSettle();
+      await _capture(tester, 'local-bank-setup-390.png');
+      await tester.scrollUntilVisible(
+        find.text('Advanced: use an existing connector'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Advanced: use an existing connector'));
       await tester.pumpAndSettle();
       final keyField = find.byKey(const ValueKey('backend-pairing-key'));
       final keyInput = tester.widget<TextField>(

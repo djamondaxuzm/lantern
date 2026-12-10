@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cashflow/data/finance_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -59,7 +60,7 @@ void main() {
       expect(security['legacyVaultPathPreserved'], isTrue);
       expect(security['isolatedVaultFile'], isTrue);
       expect(security['vaultFileLockUsed'], isTrue);
-      expect(security['repositorySchemaVersion'], 6);
+      expect(security['repositorySchemaVersion'], currentFinanceSchemaVersion);
       expect(security['repositoryExactBalanceMinor'], 8766);
       expect(security['repositoryReopened'], isTrue);
     },

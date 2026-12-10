@@ -4,6 +4,11 @@ DateTime? _optionalTime(Object? value) =>
     value == null ? null : DateTime.parse(value as String);
 String _utcTime(DateTime value) => value.toUtc().toIso8601String();
 
+final _loanProceedsEvidence = RegExp(
+  r'\b(loan\s+(proceeds|disbursements?|advances?)|cash\s+advances?)\b',
+  caseSensitive: false,
+);
+
 void _validateBankDate(DateTime date) {
   // A provider supplies an institution's calendar date, not a device-local
   // instant. Keep its date intact and allow UTC tomorrow for institutions ahead
@@ -28,7 +33,9 @@ void _validateLegacyDatabase(Database database) {
       .map((row) => row['name'] as String)
       .toSet();
   if (version == 0 && identity == 0 && tables.isEmpty) return;
-  if (identity != 1128680535 || version < 1 || version > 6) {
+  if (identity != 1128680535 ||
+      version < 1 ||
+      version > currentFinanceSchemaVersion) {
     throw StateError(
       'This file is not a supported Lantern database. It has not been changed.',
     );
@@ -49,6 +56,9 @@ void _validateLegacyDatabase(Database database) {
       'This database is missing category-rule tables. It was not changed.',
     );
   if (version >= 6) _validateIntegritySchema(database);
+  if (version >= 7) _validateSpendingGoalsSchema(database);
+  if (version >= 8) _validateBankRecoverySchema(database);
+  if (version >= 9) _validateTaxSchema(database);
   final columns = {
     'accounts': {
       'id',
@@ -145,9 +155,9 @@ void _validateLegacyDatabase(Database database) {
 
 extension _BankOperations on _Database {
   void _requireBankKind(AccountKind? kind) {
-    if (kind == AccountKind.asset || kind == AccountKind.liability) {
+    if (kind == AccountKind.asset) {
       throw ArgumentError(
-        'Asset and loan valuations are manual accounts, not bank account types.',
+        'Manual asset valuations are not a supported bank account type.',
       );
     }
   }
@@ -254,6 +264,7 @@ extension _BankOperations on _Database {
     return BankSyncState(
       connectionId: connectionId,
       enabled: row['enabled'] == 1,
+      excluded: db.userVersion >= 8 && _bankExcluded(connectionId),
       selectedAccountKeys: (jsonDecode(
         row['selected_accounts'] as String,
       ) as List).cast<String>().toSet(),
@@ -278,6 +289,11 @@ extension _BankOperations on _Database {
 
   Null _saveBankSelection(Map<String, Object?> args) {
     final id = _providerId(args['connectionId'] as String, 'Connection ID');
+    if (db.userVersion >= 8 && _bankExcluded(id)) {
+      throw StateError(
+        'This duplicate connection is excluded. Restore it explicitly in Manage bank connections before importing.',
+      );
+    }
     final keys = args['accountKeys'] as Set<String>;
     final kinds = args['accountKinds'] as Map<String, AccountKind>;
     for (final kind in kinds.values) {
@@ -381,7 +397,10 @@ extension _BankOperations on _Database {
         RegExp(
           r'\b(transfer|xfer|refund|reversal|reversed|reimbursement|zelle|venmo|cash\s*app)\b|credit\s*(card|crd)|payment\s*(received|thank|to)|autopay|payoff',
           caseSensitive: false,
-        ).hasMatch(transaction.description);
+        ).hasMatch(transaction.description) ||
+        _loanProceedsEvidence.hasMatch(
+          '${transaction.description} ${transaction.categoryHint ?? ''}',
+        );
     return (
       transaction.amountMinor >= 0 ? FlowKind.income : FlowKind.expense,
       transaction.categoryHint?.trim().isNotEmpty == true
@@ -404,7 +423,21 @@ extension _BankOperations on _Database {
         )) {
       throw ArgumentError('Invalid bank snapshot timestamp.');
     }
-    if (batch.nextCursor != null) {
+    if (batch.balanceOnly) {
+      if (state.cursor != batch.expectedCursor ||
+          batch.nextCursor != state.cursor ||
+          batch.accounts.any(
+            (a) =>
+                a.transactions.isNotEmpty ||
+                a.removedTransactionIds.isNotEmpty ||
+                a.transactionsComplete,
+          )) {
+        throw StateError(
+          'A balance-only update cannot change transaction history or its sync position.',
+        );
+      }
+    }
+    if (batch.nextCursor != null && !batch.balanceOnly) {
       if (batch.nextCursor!.isEmpty || batch.nextCursor!.length > 20000)
         throw ArgumentError('Invalid bank sync cursor.');
       if (state.cursor != batch.expectedCursor &&
@@ -924,5 +957,35 @@ extension _BankOperations on _Database {
         [classification.$3 ? 1 : 0, id],
       );
     }
+  }
+}
+
+extension _LegacyLoanReview on _Database {
+  /// Older connectors had no trusted kind for Plaid v2 loan disbursements.
+  /// Preserve the underlying money and all human decisions; only request review
+  /// where raw provider hints are the sole basis for the existing classification.
+  int _reviewLegacyLoanProceeds() {
+    var count = 0;
+    final candidates = db.select("""
+      SELECT b.ledger_id,l.payee,b.category_hint
+      FROM bank_transactions b JOIN ledger l ON l.id=b.ledger_id
+      JOIN ledger_category_state s ON s.ledger_id=l.id
+      WHERE b.active=1 AND b.needs_review=0 AND b.user_classified=0
+        AND b.kind_hint IS NULL AND l.kind!='transfer' AND l.is_pending=0
+        AND s.origin IN ('provider','uncategorized')
+        AND NOT EXISTS(SELECT 1 FROM transaction_split_sets x WHERE x.ledger_id=l.id)
+    """);
+    for (final row in candidates) {
+      if (!_loanProceedsEvidence.hasMatch(
+        '${row['payee']} ${row['category_hint'] ?? ''}',
+      ))
+        continue;
+      db.execute(
+        'UPDATE bank_transactions SET needs_review=1 WHERE ledger_id=?',
+        [row['ledger_id']],
+      );
+      count++;
+    }
+    return count;
   }
 }

@@ -8,10 +8,12 @@ class BankConnectionPreview {
     required this.accounts,
     this.warnings = const [],
     this.providerName = 'Plaid',
+    this.duplicateConnectionIds = const [],
   });
 
   final String connectionId;
   final List<BankAccountSnapshot> accounts;
   final List<String> warnings;
   final String providerName;
+  final List<String> duplicateConnectionIds;
 }

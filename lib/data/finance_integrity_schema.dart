@@ -240,7 +240,8 @@ void _validateIntegritySchema(Database db) {
     );
     if (actual.length != 1 ||
         _normalizedIntegritySql(actual.single['sql'] as String? ?? '') !=
-            _normalizedIntegritySql(view.value)) {
+            _normalizedIntegritySql(db.userVersion >= 8 && view.key == 'ledger_read'
+              ? _deduplicatedLedgerView : view.value)) {
       throw StateError(
         'A required financial view is missing or altered. The database was not changed.',
       );
