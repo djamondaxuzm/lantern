@@ -93,6 +93,8 @@ class TaxProfile {
     this.stateCreditsMinor = 0,
     this.manualStateTaxMinor,
     this.includeSelfEmployment = false,
+    this.useIncomeForSelfEmployment = true,
+    this.selfEmploymentExpensesMinor = 0,
     this.selfEmploymentProfitMinor = 0,
     this.spouseSelfEmploymentProfitMinor = 0,
     this.socialSecurityWagesMinor = 0,
@@ -116,6 +118,11 @@ class TaxProfile {
   final int stateCreditsMinor;
   final int? manualStateTaxMinor;
   final bool includeSelfEmployment;
+
+  /// Automatic mode treats selected income as this person's business receipts.
+  /// Mixed wages or a spouse's business require manual allocation.
+  final bool useIncomeForSelfEmployment;
+  final int selfEmploymentExpensesMinor;
   final int selfEmploymentProfitMinor;
   final int spouseSelfEmploymentProfitMinor;
   final int socialSecurityWagesMinor;
@@ -139,6 +146,8 @@ class TaxProfile {
     int? stateCreditsMinor,
     Object? manualStateTaxMinor = _unchangedTaxValue,
     bool? includeSelfEmployment,
+    bool? useIncomeForSelfEmployment,
+    int? selfEmploymentExpensesMinor,
     int? selfEmploymentProfitMinor,
     int? spouseSelfEmploymentProfitMinor,
     int? socialSecurityWagesMinor,
@@ -166,6 +175,10 @@ class TaxProfile {
         ? this.manualStateTaxMinor
         : manualStateTaxMinor as int?,
     includeSelfEmployment: includeSelfEmployment ?? this.includeSelfEmployment,
+    useIncomeForSelfEmployment:
+        useIncomeForSelfEmployment ?? this.useIncomeForSelfEmployment,
+    selfEmploymentExpensesMinor:
+        selfEmploymentExpensesMinor ?? this.selfEmploymentExpensesMinor,
     selfEmploymentProfitMinor:
         selfEmploymentProfitMinor ?? this.selfEmploymentProfitMinor,
     spouseSelfEmploymentProfitMinor:
@@ -178,7 +191,7 @@ class TaxProfile {
   );
 
   Map<String, Object?> toJson() => {
-    'version': 1,
+    'version': 2,
     'year': year,
     'stateCode': stateCode,
     'filingStatus': filingStatus.name,
@@ -195,6 +208,8 @@ class TaxProfile {
     'stateCreditsMinor': stateCreditsMinor,
     'manualStateTaxMinor': manualStateTaxMinor,
     'includeSelfEmployment': includeSelfEmployment,
+    'useIncomeForSelfEmployment': useIncomeForSelfEmployment,
+    'selfEmploymentExpensesMinor': selfEmploymentExpensesMinor,
     'selfEmploymentProfitMinor': selfEmploymentProfitMinor,
     'spouseSelfEmploymentProfitMinor': spouseSelfEmploymentProfitMinor,
     'socialSecurityWagesMinor': socialSecurityWagesMinor,
@@ -203,7 +218,7 @@ class TaxProfile {
   };
 
   factory TaxProfile.fromJson(Map<String, Object?> json) {
-    const keys = {
+    const legacyKeys = {
       'version',
       'year',
       'stateCode',
@@ -227,10 +242,18 @@ class TaxProfile {
       'spouseSocialSecurityWagesMinor',
       'medicareWagesMinor',
     };
+    final version = json['version'];
+    final keys = {
+      ...legacyKeys,
+      if (version == 2) ...{
+        'useIncomeForSelfEmployment',
+        'selfEmploymentExpensesMinor',
+      },
+    };
     if (json.length != keys.length ||
         !keys.every(json.containsKey) ||
-        json['version'] != 1 ||
-        json['version'] is! int) {
+        (version != 1 && version != 2) ||
+        version is! int) {
       throw const FormatException('This saved tax profile is not supported.');
     }
     int amount(String key) {
@@ -276,6 +299,14 @@ class TaxProfile {
       stateCreditsMinor: amount('stateCreditsMinor'),
       manualStateTaxMinor: manual as int?,
       includeSelfEmployment: flag('includeSelfEmployment'),
+      // Preserve existing enabled estimates, including a saved zero. Profiles
+      // with SE disabled adopt automatic mode when enabled later.
+      useIncomeForSelfEmployment: version == 1
+          ? !flag('includeSelfEmployment')
+          : flag('useIncomeForSelfEmployment'),
+      selfEmploymentExpensesMinor: version == 1
+          ? 0
+          : amount('selfEmploymentExpensesMinor'),
       selfEmploymentProfitMinor: amount('selfEmploymentProfitMinor'),
       spouseSelfEmploymentProfitMinor: amount(
         'spouseSelfEmploymentProfitMinor',
@@ -305,6 +336,7 @@ void validateTaxProfile(TaxProfile profile) {
     profile.federalCreditsMinor,
     profile.stateCreditsMinor,
     profile.selfEmploymentProfitMinor,
+    profile.selfEmploymentExpensesMinor,
     profile.spouseSelfEmploymentProfitMinor,
     profile.socialSecurityWagesMinor,
     profile.spouseSocialSecurityWagesMinor,

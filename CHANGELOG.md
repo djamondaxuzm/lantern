@@ -1,5 +1,13 @@
 # Lantern changes
 
+## 0.6.1 preview - automatic self-employment income
+
+- Enabling self-employment now defaults to using the selected annual income automatically. The estimate follows recorded income changes without retyping profit or entering a tax amount.
+- Deduct an optional business-expense total from both the automatic business-profit base and the income-tax base once. Personal standard/custom deductions remain separate and do not reduce self-employment profit.
+- Show the profit used and calculated self-employment tax directly. Keep manual mixed-income inputs for wages, spouse allocations and other income instead of assuming those are business earnings.
+- Preserve previously saved self-employment inputs in manual mode. Tax profile format v2 reads v1 profiles without resetting the database or changing bank links; users can switch existing profiles to automatic mode.
+- Move self-employment controls beside income, before personal deductions and tax payments. Automatic federal/California calculations do not require entering tax owed.
+
 ## 0.6.0 preview - offline annual tax estimates
 
 - Open Tax estimate from Overview or Planning. Choose a calendar tax year, state and filing status independently of Overview filters.

@@ -28,7 +28,7 @@ Lantern is a personal cash-flow tracker for understanding your accounts, spendin
 | Set monthly category limits and see progress. | Correct bank categories and create reviewed merchant rules. |
 | View spending as a category donut over 1, 3, or 6 months. | Review duplicate connections without deleting history. |
 | Plan bills/paychecks and try 30/90/180-day cash scenarios. | Keep hypothetical purchases separate from real records. |
-| Estimate annual federal and supported state income taxes. | Save deductions, payments and optional self-employment assumptions locally. |
+| Estimate annual federal and supported state income taxes. | Calculate optional self-employment tax from recorded income, with business expenses, deductions and payments saved locally. |
 | Inspect missing bank accounts and disconnect an individual bank. | Preserve saved history and make encrypted local backups. |
 
 Plans and detected patterns never create real transactions automatically. Historical charts do not invent values from before Lantern recorded them. Money is stored in integer cents; the current version supports **USD**.

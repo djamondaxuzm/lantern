@@ -181,17 +181,33 @@ void main() {
         await capture(
           tester,
           boundary,
-          'tax-estimate-' + width.toInt().toString(),
+          'tax-estimate-v061-' + width.toInt().toString(),
         );
         await tester.ensureVisible(find.text('Your 2026 tax estimate'));
         await tester.pumpAndSettle();
         await capture(
           tester,
           boundary,
-          'tax-estimate-results-' + width.toInt().toString(),
+          'tax-estimate-results-v061-' + width.toInt().toString(),
         );
         await tap(tester, 'tax-self-employment');
-        await enter(tester, 'tax-profit', '60000');
+        expect(find.byKey(const ValueKey('tax-profit')), findsNothing);
+        expect(
+          tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+          r'$8,477.73',
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('tax-self-employment')),
+        );
+        await tester.pumpAndSettle();
+        await capture(tester, boundary, 'tax-auto-' + width.toInt().toString());
+        await tester.ensureVisible(find.text('Your 2026 tax estimate'));
+        await tester.pumpAndSettle();
+        await capture(
+          tester,
+          boundary,
+          'tax-auto-results-' + width.toInt().toString(),
+        );
         expect(tester.takeException(), isNull);
         await tap(tester, 'tax-self-employment');
         await tester.pumpWidget(const SizedBox.shrink());
@@ -285,7 +301,16 @@ void main() {
       await tap(tester, 'tax-standard-federal');
       expect(find.byKey(const ValueKey('tax-total')), findsOneWidget);
       await tap(tester, 'tax-self-employment');
+      await tap(tester, 'tax-se-mode-true');
+      await tester.tap(find.text('Enter business portion / mixed income').last);
+      await tester.pumpAndSettle();
       await enter(tester, 'tax-profit', 'bad value');
+      expect(find.byKey(const ValueKey('tax-total')), findsNothing);
+      await tap(tester, 'tax-se-mode-false');
+      await tester.tap(find.text('Use my income automatically').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tax-total')), findsOneWidget);
+      await enter(tester, 'tax-business-expenses', 'bad value');
       expect(find.byKey(const ValueKey('tax-total')), findsNothing);
       await tap(tester, 'tax-self-employment');
       expect(find.byKey(const ValueKey('tax-total')), findsOneWidget);
@@ -354,6 +379,140 @@ void main() {
             .controller!
             .text,
         '456.78',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'automatic self-employment uses income, expenses and live refresh without reentry',
+    (tester) async {
+      final c = await fixture(tester);
+      await open(tester, c);
+      await tap(tester, 'tax-self-employment');
+      expect(find.byKey(const ValueKey('tax-profit')), findsNothing);
+      expect(find.byKey(const ValueKey('tax-ss-wages')), findsNothing);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-profit'))).data,
+        r'$60,000.00',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+        r'$8,477.73',
+      );
+      await enter(tester, 'tax-business-expenses', '5000');
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-profit'))).data,
+        r'$55,000.00',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+        r'$7,771.25',
+      );
+      await tester.runAsync(
+        () => c.addEntry(
+          accountId: c.accounts.single.id,
+          occurredOn: DateTime(2026, 12, 8),
+          payee: 'Additional business income',
+          category: 'Business income',
+          kind: FlowKind.income,
+          amountMinor: 500000,
+        ),
+      );
+      await settle(tester, c);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-profit'))).data,
+        r'$60,000.00',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+        r'$8,477.73',
+      );
+      await tap(tester, 'tax-save');
+      await settle(tester, c);
+      final saved = (await tester.runAsync(() => c.getTaxProfile(2026)))!;
+      expect(saved.includeSelfEmployment, isTrue);
+      expect(saved.useIncomeForSelfEmployment, isTrue);
+      expect(saved.selfEmploymentExpensesMinor, 500000);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, c);
+      expect(find.byKey(const ValueKey('tax-profit')), findsNothing);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+        r'$8,477.73',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'manual business portion remains intact when saving automatic mode',
+    (tester) async {
+      final c = await fixture(
+        tester,
+        profile: const TaxProfile(
+          year: 2026,
+          includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
+          selfEmploymentProfitMinor: 1000000,
+        ),
+      );
+      await open(tester, c);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-profit'))).data,
+        r'$10,000.00',
+      );
+      await enter(tester, 'tax-profit', '20000');
+      await tap(tester, 'tax-se-mode-false');
+      await tester.tap(find.text('Use my income automatically').last);
+      await tester.pumpAndSettle();
+      await tap(tester, 'tax-save');
+      await settle(tester, c);
+      final saved = (await tester.runAsync(() => c.getTaxProfile(2026)))!;
+      expect(saved.useIncomeForSelfEmployment, isTrue);
+      expect(saved.selfEmploymentProfitMinor, 2000000);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, c);
+      await tap(tester, 'tax-se-mode-true');
+      await tester.tap(find.text('Enter business portion / mixed income').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-profit'))).data,
+        r'$20,000.00',
+      );
+      await tap(tester, 'tax-save');
+      await settle(tester, c);
+      expect(
+        (await tester.runAsync(() => c.getTaxProfile(2026)))!
+            .useIncomeForSelfEmployment,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'manual zero-profit profile explains zero tax and offers automatic income',
+    (tester) async {
+      final c = await fixture(
+        tester,
+        profile: const TaxProfile(
+          year: 2026,
+          includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
+        ),
+      );
+      await open(tester, c);
+      expect(find.byKey(const ValueKey('tax-se-manual-zero')), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+        r'$0.00',
+      );
+      await tap(tester, 'tax-se-use-income');
+      expect(find.byKey(const ValueKey('tax-se-manual-zero')), findsNothing);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('tax-se-tax'))).data,
+        r'$8,477.73',
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },

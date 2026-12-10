@@ -50,6 +50,8 @@ class TaxEstimate {
     required this.incomeMinor,
     required this.federalDeductionMinor,
     required this.stateDeductionMinor,
+    required this.selfEmploymentProfitMinor,
+    required this.selfEmploymentExpensesMinor,
     required this.selfEmploymentTaxMinor,
     required this.selfEmploymentDeductionMinor,
     required this.additionalMedicareTaxMinor,
@@ -69,6 +71,9 @@ class TaxEstimate {
 
   /// Standard/custom deduction totals, excluding the separate SE deduction.
   final int federalDeductionMinor, stateDeductionMinor;
+
+  /// Resolved profit (both spouses in manual mode) and automatic-mode expenses.
+  final int selfEmploymentProfitMinor, selfEmploymentExpensesMinor;
   final int selfEmploymentTaxMinor, selfEmploymentDeductionMinor;
   final int additionalMedicareTaxMinor, federalTaxableMinor;
 
@@ -143,7 +148,12 @@ TaxEstimate calculateTaxEstimate(
               BigInt.from(profile.additionalIncomeMinor)
         : BigInt.from(profile.annualIncomeMinor),
   );
-  final income = _positive(rawIncome);
+  final automaticSelfEmployment =
+      profile.includeSelfEmployment && profile.useIncomeForSelfEmployment;
+  final businessExpenses = automaticSelfEmployment
+      ? profile.selfEmploymentExpensesMinor
+      : 0;
+  final income = _positive(rawIncome - businessExpenses);
   final notes = <String>[
     'Planning estimate for calendar-year ordinary income. Investment tax rates, alternative minimum tax, local taxes, penalties, and part-year or multiple-state residency are not calculated.',
     'Only the credits you enter are included. Deduction and credit eligibility are not checked; the basic standard deduction excludes age, blindness, and dependent adjustments.',
@@ -151,36 +161,43 @@ TaxEstimate calculateTaxEstimate(
     if (recordedIncomeMinor < 0 && profile.useRecordedIncome) 'Recorded income includes net reversals. They reduce entered income, but taxable income cannot fall below zero in this estimate.',
     if (rawIncome < 0) 'Income is below zero after reversals; this estimate does not calculate loss carryovers or refunds from losses.',
   ];
+  var totalProfit = 0;
   var seTax = 0;
   var seDeduction = 0;
   var additionalMedicare = 0;
   if (profile.includeSelfEmployment) {
     final joint = profile.filingStatus == TaxFilingStatus.marriedJoint;
-    if (!joint &&
+    if (!automaticSelfEmployment &&
+        !joint &&
         (profile.spouseSelfEmploymentProfitMinor != 0 ||
             profile.spouseSocialSecurityWagesMinor != 0)) {
       throw const FormatException(
         'Spouse self-employment inputs require married filing jointly. Clear them or change filing status.',
       );
     }
-    final totalProfit = _exact(
-      BigInt.from(profile.selfEmploymentProfitMinor) +
-          BigInt.from(profile.spouseSelfEmploymentProfitMinor),
-    );
+    final firstProfit = automaticSelfEmployment
+        ? income
+        : profile.selfEmploymentProfitMinor;
+    final secondProfit = automaticSelfEmployment
+        ? 0
+        : profile.spouseSelfEmploymentProfitMinor;
+    totalProfit = _exact(BigInt.from(firstProfit) + BigInt.from(secondProfit));
     if (totalProfit > income) {
       throw const FormatException(
         'Self-employment profit must already be included in, and cannot exceed, the income total.',
       );
     }
     final first = _selfEmployment(
-      profile.selfEmploymentProfitMinor,
-      profile.socialSecurityWagesMinor,
+      firstProfit,
+      automaticSelfEmployment ? 0 : profile.socialSecurityWagesMinor,
       profile.year,
     );
     final second = joint
         ? _selfEmployment(
-            profile.spouseSelfEmploymentProfitMinor,
-            profile.spouseSocialSecurityWagesMinor,
+            secondProfit,
+            automaticSelfEmployment
+                ? 0
+                : profile.spouseSocialSecurityWagesMinor,
             profile.year,
           )
         : const _SelfEmployment(0, 0, 0);
@@ -194,13 +211,28 @@ TaxEstimate calculateTaxEstimate(
     };
     additionalMedicare = _rate(
       _positive(
-        profile.medicareWagesMinor +
+        (automaticSelfEmployment ? 0 : profile.medicareWagesMinor) +
             first.netMinor +
             second.netMinor -
             threshold,
       ),
       90,
     );
+    if (automaticSelfEmployment) {
+      notes.add(
+        'All selected income is treated as your own business receipts. Business expenses are subtracted once for both income tax and self-employment tax; do not enter them again in personal deduction totals. Saved manual profit and wage inputs are not used in this mode.',
+      );
+      if (joint) {
+        notes.add(
+          'Automatic mode assigns all business income to you. Use manual self-employment details for separate spouse businesses or mixed payroll and business income.',
+        );
+      }
+      if (businessExpenses > _positive(rawIncome)) {
+        notes.add(
+          'Business expenses exceed the selected income. Profit is floored at zero; business-loss deductions and carryovers are not calculated.',
+        );
+      }
+    }
     notes.add(
       'Self-employment profit is included income, not added again. Half of regular self-employment tax is deducted automatically from federal and California income; exclude that amount from custom deduction totals.',
     );
@@ -284,6 +316,8 @@ TaxEstimate calculateTaxEstimate(
     incomeMinor: income,
     federalDeductionMinor: federalDeduction,
     stateDeductionMinor: stateDeduction,
+    selfEmploymentProfitMinor: totalProfit,
+    selfEmploymentExpensesMinor: businessExpenses,
     selfEmploymentTaxMinor: seTax,
     selfEmploymentDeductionMinor: seDeduction,
     additionalMedicareTaxMinor: additionalMedicare,

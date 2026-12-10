@@ -1,7 +1,7 @@
 name: cashflow
 description: Lantern, a local-first personal cash-flow tracker for Windows, Android and iOS.
 publish_to: none
-version: 0.6.0+8
+version: 0.6.1+9
 
 environment:
   sdk: '>=3.13.0 <4.0.0'

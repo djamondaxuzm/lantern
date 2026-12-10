@@ -1,8 +1,35 @@
-# Verification status - December 9, 2026
+# Verification status - December 10, 2026
 
 Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements below
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
+
+## 0.6.1 automatic self-employment income - December 10, 2026
+
+The complete WSL official Dart/Flutter MCP suite passed **478 tests, zero
+failures, five Windows-specific skips**, with clean lib/test analysis.
+Fourteen added regressions cover automatic business income and refresh,
+business expenses reducing both bases once, personal deduction separation,
+manual annual income replacement, tax thresholds and wage caps, inactive
+manual overrides, strict v1/v2 profile compatibility, encrypted restore,
+save/reopen, and the one-click correction for a saved zero manual profit.
+
+Responsive synthetic previews were inspected at 390 and 1280 pixels. Enabling
+self-employment for the fixture's $60,000 recorded income produces $8,477.73
+of self-employment tax without entering profit. Adding $5,000 of business
+expenses produces $55,000 of profit and $7,771.25 of SE tax; later income
+refreshes both figures without rewriting the saved profile.
+
+Evidence: `outputs/validation/dart-mcp-wsl-v061-final.json` and its event file;
+`outputs/previews/tax-auto-390.png` and `tax-auto-1280.png`.
+The native Windows focused MCP suite passed **63 tests, zero failures or
+skips**, including the updated calculation/profile/repository checks and all
+five Windows protected-storage checks, with clean focused analysis. Evidence:
+`outputs/validation/dart-mcp-windows-v061-final.json`. Native bindings and the
+database schema are unchanged; the 0.6.0 release-runtime probe below is historical,
+not a newly executed probe for this patch.
+All checks use temporary synthetic records. No personal database or real bank
+credentials were opened. The existing state/year coverage limits still apply.
 
 ## 0.6.0 offline annual tax estimates - December 9, 2026
 

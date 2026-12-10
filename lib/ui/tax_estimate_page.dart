@@ -33,6 +33,7 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
       'state-credits',
       'manual-state',
       'profit',
+      'business-expenses',
       'spouse-profit',
       'ss-wages',
       'spouse-ss-wages',
@@ -51,6 +52,8 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
   String? _loadError, _incomeError, _saveError;
   bool get _busy => _loading || _saving || c.loading || c.saving || c.syncing;
   bool get _joint => _profile.filingStatus == TaxFilingStatus.marriedJoint;
+  bool get _manualSelfEmployment =>
+      _profile.includeSelfEmployment && !_profile.useIncomeForSelfEmployment;
   bool get _manualState => !calculateTaxEstimate(
     TaxProfile(year: _year, stateCode: _profile.stateCode),
     recordedIncomeMinor: 0,
@@ -147,6 +150,7 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
       'state-credits': value.stateCreditsMinor,
       'manual-state': value.manualStateTaxMinor,
       'profit': value.selfEmploymentProfitMinor,
+      'business-expenses': value.selfEmploymentExpensesMinor,
       'spouse-profit': value.spouseSelfEmploymentProfitMinor,
       'ss-wages': value.socialSecurityWagesMinor,
       'spouse-ss-wages': value.spouseSocialSecurityWagesMinor,
@@ -193,6 +197,17 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
     return value.isEmpty ? 0 : parseMoneyMinor(value);
   }
 
+  // Retain valid overrides across mode changes without letting inactive text
+  // prevent calculation or saving the currently selected mode.
+  int _retainedAmount(String name, int saved) {
+    try {
+      final value = _amount(name);
+      return value >= 0 && value <= maxTaxInputMinor ? value : saved;
+    } on FormatException {
+      return saved;
+    }
+  }
+
   TaxProfile _read() => TaxProfile(
     year: _year,
     stateCode: _profile.stateCode,
@@ -224,21 +239,39 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
         ? null
         : _amount('manual-state'),
     includeSelfEmployment: _profile.includeSelfEmployment,
-    selfEmploymentProfitMinor: _profile.includeSelfEmployment
+    useIncomeForSelfEmployment: _profile.useIncomeForSelfEmployment,
+    selfEmploymentExpensesMinor:
+        _profile.includeSelfEmployment && _profile.useIncomeForSelfEmployment
+        ? _amount('business-expenses')
+        : _retainedAmount(
+            'business-expenses',
+            _profile.selfEmploymentExpensesMinor,
+          ),
+    selfEmploymentProfitMinor: _manualSelfEmployment
         ? _amount('profit')
-        : 0,
-    spouseSelfEmploymentProfitMinor: _profile.includeSelfEmployment && _joint
+        : _retainedAmount('profit', _profile.selfEmploymentProfitMinor),
+    spouseSelfEmploymentProfitMinor: _manualSelfEmployment && _joint
         ? _amount('spouse-profit')
+        : _joint
+        ? _retainedAmount(
+            'spouse-profit',
+            _profile.spouseSelfEmploymentProfitMinor,
+          )
         : 0,
-    socialSecurityWagesMinor: _profile.includeSelfEmployment
+    socialSecurityWagesMinor: _manualSelfEmployment
         ? _amount('ss-wages')
-        : 0,
-    spouseSocialSecurityWagesMinor: _profile.includeSelfEmployment && _joint
+        : _retainedAmount('ss-wages', _profile.socialSecurityWagesMinor),
+    spouseSocialSecurityWagesMinor: _manualSelfEmployment && _joint
         ? _amount('spouse-ss-wages')
+        : _joint
+        ? _retainedAmount(
+            'spouse-ss-wages',
+            _profile.spouseSocialSecurityWagesMinor,
+          )
         : 0,
-    medicareWagesMinor: _profile.includeSelfEmployment
+    medicareWagesMinor: _manualSelfEmployment
         ? _amount('medicare-wages')
-        : 0,
+        : _retainedAmount('medicare-wages', _profile.medicareWagesMinor),
   );
 
   void _edit(TaxProfile value) => setState(() {
@@ -487,9 +520,9 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
                           const SizedBox(height: 20),
                           _incomeCard(),
                           const SizedBox(height: 20),
-                          _deductions(result),
+                          _selfEmployment(result),
                           const SizedBox(height: 20),
-                          _selfEmployment(),
+                          _deductions(result),
                           const SizedBox(height: 20),
                           _assumptions(result),
                           const SizedBox(height: 20),
@@ -785,7 +818,7 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
             _field(
               'federal-deductions',
               'Total federal deductions',
-              help: 'Exclude the half-self-employment-tax deduction, which is automatic.',
+              help: 'Exclude business expenses entered above and the automatic half-self-employment-tax deduction.',
             ),
           ],
           if (_profile.stateCode == 'CA') ...[
@@ -812,13 +845,18 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
             ),
             if (!_profile.useStateStandardDeduction) ...[
               const SizedBox(height: 12),
-              _field('state-deductions', 'Total California deductions'),
+              _field(
+                'state-deductions',
+                'Total California deductions',
+                help: 'Exclude business expenses entered above and the automatic half-self-employment-tax deduction.',
+              ),
             ],
           ] else if (!coverage.stateAutomatic) ...[
             const SizedBox(height: 16),
             const Text(
-              'Automatic rules for this state are not yet available. Enter an independently '
-              'calculated annual state tax after credits. Until then, the combined total is incomplete.',
+              'Lantern calculates federal and enabled self-employment taxes automatically. '
+              'Automatic income-tax rules for this state are not yet available. The manual state '
+              'amount below is an optional fallback; until provided, the combined total is incomplete.',
               key: ValueKey('tax-state-unavailable'),
               style: TextStyle(color: orange, height: 1.5, fontSize: 13),
             ),
@@ -879,7 +917,7 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
     );
   }
 
-  Widget _selfEmployment() => _TaxSurface(
+  Widget _selfEmployment(TaxEstimate? result) => _TaxSurface(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -893,38 +931,140 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
                     _edit(_profile.copyWith(includeSelfEmployment: value)),
           title: const Text('Include self-employment tax'),
           subtitle: const Text(
-            'Optional Social Security, Medicare and Additional Medicare calculation.',
+            'Lantern calculates this tax from your income. You do not enter the tax amount.',
             style: TextStyle(color: muted, height: 1.5),
           ),
         ),
         if (_profile.includeSelfEmployment) ...[
           const SizedBox(height: 12),
-          const Text(
-            'Profit below must already be in the income total above; it is not added again. '
-            'Enter profit after business expenses, before personal deductions. Half of regular '
-            'self-employment tax is deducted automatically. Entering profit here does not replace '
-            'gross business receipts in recorded income or deduct business expenses there. '
-            'Use manual annual income if recorded receipts do not reflect net taxable business profit.',
-            style: TextStyle(color: muted, fontSize: 12, height: 1.6),
+          DropdownButtonFormField<bool>(
+            key: ValueKey(
+              'tax-se-mode-' + _profile.useIncomeForSelfEmployment.toString(),
+            ),
+            initialValue: _profile.useIncomeForSelfEmployment,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Business income source',
+            ),
+            items: const [
+              DropdownMenuItem(
+                value: true,
+                child: Text(
+                  'Use my income automatically',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              DropdownMenuItem(
+                value: false,
+                child: Text(
+                  'Enter business portion / mixed income',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+            onChanged: _busy
+                ? null
+                : (value) {
+                    if (value != null)
+                      _edit(
+                        _profile.copyWith(useIncomeForSelfEmployment: value),
+                      );
+                  },
           ),
           const SizedBox(height: 16),
-          _fields([
-            _field('profit', 'Your annual net business profit'),
-            _field(
-              'ss-wages',
-              'Your Social Security wages',
-              help: 'W-2 box 3 total, used against the wage cap.',
+          if (_profile.useIncomeForSelfEmployment) ...[
+            const Text(
+              'Treats all income above as your business income and updates when income changes. '
+              'Choose mixed income if it includes wages, interest, or your spouse’s earnings.',
+              key: ValueKey('tax-se-auto-assumption'),
+              style: TextStyle(color: muted, fontSize: 12, height: 1.6),
             ),
-            if (_joint) ...[
-              _field('spouse-profit', 'Spouse annual net business profit'),
-              _field('spouse-ss-wages', 'Spouse Social Security wages'),
+            const SizedBox(height: 16),
+            _field(
+              'business-expenses',
+              'Business expenses to subtract (optional)',
+              help: 'Only expenses not already deducted from the selected income. Personal spending and the standard deduction are not business expenses.',
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'These expenses reduce both business profit and federal/California income. '
+              'Do not enter them again under personal deductions. The standard deduction '
+              'does not reduce self-employment profit.',
+              style: TextStyle(color: muted, fontSize: 12, height: 1.6),
+            ),
+          ] else ...[
+            if (result != null &&
+                result.incomeMinor > 0 &&
+                result.selfEmploymentProfitMinor == 0) ...[
+              const Text(
+                r'Self-employment tax is $0 because the manual business-profit amount is $0. '
+                'If all income above is your business income, switch to automatic income below.',
+                key: ValueKey('tax-se-manual-zero'),
+                style: TextStyle(color: orange, fontSize: 13, height: 1.5),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: const ValueKey('tax-se-use-income'),
+                  onPressed: _busy
+                      ? null
+                      : () => _edit(
+                          _profile.copyWith(useIncomeForSelfEmployment: true),
+                        ),
+                  child: const Text('Use my income automatically'),
+                ),
+              ),
+              const SizedBox(height: 12),
             ],
-            _field(
-              'medicare-wages',
-              'Combined Medicare wages',
-              help: 'W-2 box 5, including spouse if filing jointly. Used for Additional Medicare tax.',
+            const Text(
+              'Use this mode for wages plus business income, separate spouse profits, or a '
+              'specific net-profit override. Existing saved manual inputs stay in this mode '
+              'until you choose automatic income. Profit below must already be in the income '
+              'total above; it is not added again. Enter net profit after business expenses, '
+              'before personal deductions. If the income total still contains gross receipts, '
+              'adjust it separately to reflect net profit.',
+              style: TextStyle(color: muted, fontSize: 12, height: 1.6),
             ),
-          ]),
+            const SizedBox(height: 16),
+            _fields([
+              _field('profit', 'Your annual net business profit'),
+              _field(
+                'ss-wages',
+                'Your Social Security wages',
+                help: 'W-2 box 3 total, used against the wage cap.',
+              ),
+              if (_joint) ...[
+                _field('spouse-profit', 'Spouse annual net business profit'),
+                _field('spouse-ss-wages', 'Spouse Social Security wages'),
+              ],
+              _field(
+                'medicare-wages',
+                'Combined Medicare wages',
+                help: 'W-2 box 5, including spouse if filing jointly. Used for Additional Medicare tax.',
+              ),
+            ]),
+          ],
+          if (result != null) ...[
+            const SizedBox(height: 20),
+            _fields([
+              _number(
+                'Business profit used',
+                result.selfEmploymentProfitMinor,
+                'tax-se-profit',
+              ),
+              _number(
+                'Calculated self-employment tax',
+                result.selfEmploymentTaxMinor,
+                'tax-se-tax',
+              ),
+            ]),
+            const SizedBox(height: 12),
+            const Text(
+              'This tax is included in the federal estimate above. Half of regular '
+              'self-employment tax is deducted automatically from federal and California income.',
+              style: TextStyle(color: muted, fontSize: 12, height: 1.6),
+            ),
+          ],
         ] else
           const Text(
             'Self-employment tax is excluded while this option is off.',
@@ -954,7 +1094,9 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
             subtitle:
                 'Based on ' +
                 formatMoney(value.incomeMinor) +
-                (_profile.useRecordedIncome
+                (value.selfEmploymentExpensesMinor > 0
+                    ? ' of income after the business expenses entered below.'
+                    : _profile.useRecordedIncome
                     ? ' of recorded income and additions.'
                     : ' of entered annual income.'),
           ),
@@ -1010,6 +1152,17 @@ class _TaxEstimatePageState extends State<TaxEstimatePage> {
             ),
             children: [
               _line('Annual income', value.incomeMinor),
+              if (_profile.includeSelfEmployment) ...[
+                if (value.selfEmploymentExpensesMinor > 0)
+                  _line(
+                    'Business expenses already subtracted',
+                    value.selfEmploymentExpensesMinor,
+                  ),
+                _line(
+                  'Business profit used for self-employment',
+                  value.selfEmploymentProfitMinor,
+                ),
+              ],
               _line('Federal deductions', value.federalDeductionMinor),
               if (_profile.includeSelfEmployment)
                 _line(

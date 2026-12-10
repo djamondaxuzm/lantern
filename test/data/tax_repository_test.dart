@@ -6,7 +6,9 @@ import 'package:cashflow/data/finance_repository.dart';
 import 'package:cashflow/domain/bank_models.dart';
 import 'package:cashflow/domain/integrity_models.dart';
 import 'package:cashflow/domain/models.dart';
+import 'package:cashflow/domain/tax_calculator.dart';
 import 'package:cashflow/domain/tax_models.dart';
+import 'package:cashflow/security/encrypted_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -371,15 +373,23 @@ void main() {
     final backupPath = '${directory.path}/tax-profiles.lantern';
     final restoredPath = '${directory.path}/backup-restored.sqlite';
     final oldKey = Uint8List.fromList(List.generate(32, (index) => index + 1));
-    final newKey = Uint8List.fromList(List.generate(32, (index) => 255 - index));
+    final newKey = Uint8List.fromList(
+      List.generate(32, (index) => 255 - index),
+    );
     const password = 'synthetic tax backup passphrase';
-    final source = await FinanceRepository.open(sourcePath, encryptionKey: oldKey);
+    final source = await FinanceRepository.open(
+      sourcePath,
+      encryptionKey: oldKey,
+    );
     FinanceRepository? restored;
     try {
       final current = TaxProfile(
         year: 2026,
         additionalIncomeMinor: 12300,
         federalPaidMinor: 700,
+        includeSelfEmployment: true,
+        useIncomeForSelfEmployment: true,
+        selfEmploymentExpensesMinor: 10000,
       );
       final previous = TaxProfile(year: 2025, additionalIncomeMinor: 45600);
       await source.saveTaxProfile(current);
@@ -405,7 +415,10 @@ void main() {
         workspaceKind: 'personal',
       );
       expect(receipt.schemaVersion, currentFinanceSchemaVersion);
-      final inspected = await FinanceRepository.inspectBackup(backupPath, password);
+      final inspected = await FinanceRepository.inspectBackup(
+        backupPath,
+        password,
+      );
       expect(inspected.schemaVersion, currentFinanceSchemaVersion);
       await FinanceRepository.restoreToNewDatabase(
         backupPath,
@@ -413,13 +426,39 @@ void main() {
         restoredPath,
         newKey,
       );
-      restored = await FinanceRepository.open(restoredPath, encryptionKey: newKey);
+      restored = await FinanceRepository.open(
+        restoredPath,
+        encryptionKey: newKey,
+      );
       expect((await restored.getTaxProfile(2026))!.toJson(), current.toJson());
       expect((await restored.getTaxProfile(2025))!.toJson(), previous.toJson());
       expect((await restored.getTaxIncome(2025)).incomeMinor, 54321);
       expect((await restored.getAccounts()).single.id, account.id);
       expect((await source.getTaxProfile(2026))!.toJson(), current.toJson());
       expect((await source.getTaxIncome(2025)).incomeMinor, 54321);
+      final savedAuto = (await restored.getTaxProfile(2026))!;
+      final firstEstimate = calculateTaxEstimate(
+        savedAuto,
+        recordedIncomeMinor: (await restored.getTaxIncome(2026)).incomeMinor,
+      );
+      expect(firstEstimate.selfEmploymentProfitMinor, 2300);
+      await restored.addEntry(
+        accountId: account.id,
+        occurredOn: DateTime(2026, 6, 15),
+        payee: 'Synthetic newly imported business income',
+        category: 'Business income',
+        kind: FlowKind.income,
+        amountMinor: 1000000,
+      );
+      final refreshedEstimate = calculateTaxEstimate(
+        (await restored.getTaxProfile(2026))!,
+        recordedIncomeMinor: (await restored.getTaxIncome(2026)).incomeMinor,
+      );
+      expect(refreshedEstimate.selfEmploymentProfitMinor, 1002300);
+      expect(refreshedEstimate.incomeMinor, 1002300);
+      expect(refreshedEstimate.selfEmploymentTaxMinor, greaterThan(0));
+      expect((await restored.getTaxProfile(2026))!.toJson(), current.toJson());
+      expect((await source.getTaxIncome(2026)).incomeMinor, 0);
       expect(
         latin1.decode(await File(backupPath).readAsBytes()),
         isNot(contains('Synthetic backup income')),
@@ -429,6 +468,112 @@ void main() {
       await restored?.close();
       oldKey.fillRange(0, oldKey.length, 0);
       newKey.fillRange(0, newKey.length, 0);
+    }
+  });
+
+  test('encrypted v1 profiles retain manual self-employment values through upgrade and reopen', () async {
+    final encryptedPath = '${directory.path}/legacy-tax-profile.sqlite';
+    final key = Uint8List.fromList(List.generate(32, (index) => index + 1));
+    var encrypted = await FinanceRepository.open(
+      encryptedPath,
+      encryptionKey: key,
+    );
+    // This is the actual v1 shape, intentionally independent of current toJson.
+    const legacy = <String, Object?>{
+      'version': 1,
+      'year': 2026,
+      'stateCode': 'CA',
+      'filingStatus': 'single',
+      'useRecordedIncome': false,
+      'annualIncomeMinor': 1000000,
+      'additionalIncomeMinor': 0,
+      'useFederalStandardDeduction': true,
+      'useStateStandardDeduction': true,
+      'federalDeductionsMinor': 0,
+      'stateDeductionsMinor': 0,
+      'federalPaidMinor': 1234,
+      'statePaidMinor': 2345,
+      'federalCreditsMinor': 0,
+      'stateCreditsMinor': 0,
+      'manualStateTaxMinor': null,
+      'includeSelfEmployment': true,
+      'selfEmploymentProfitMinor': 500000,
+      'spouseSelfEmploymentProfitMinor': 0,
+      'socialSecurityWagesMinor': 100000,
+      'spouseSocialSecurityWagesMinor': 0,
+      'medicareWagesMinor': 100000,
+    };
+    try {
+      await encrypted.addAccount(
+        name: 'Synthetic preserved account',
+        institution: '',
+        kind: AccountKind.checking,
+        openingBalanceMinor: 8766,
+      );
+      final before = (await encrypted.getAccounts()).single;
+      await encrypted.close();
+      final raw = openEncryptedDatabase(
+        encryptedPath,
+        key,
+        validateLegacy: (_) =>
+            throw StateError('Fixture must already be encrypted.'),
+      );
+      try {
+        raw.execute('INSERT INTO tax_profiles(year,profile_json) VALUES(?,?)', [
+          2026,
+          jsonEncode(legacy),
+        ]);
+        raw.execute('INSERT INTO tax_profiles(year,profile_json) VALUES(?,?)', [
+          2025,
+          jsonEncode({...legacy, 'year': 2025, 'selfEmploymentProfitMinor': 0}),
+        ]);
+      } finally {
+        raw.close();
+      }
+      encrypted = await FinanceRepository.open(
+        encryptedPath,
+        encryptionKey: key,
+      );
+      final migrated = (await encrypted.getTaxProfile(2026))!;
+      expect(migrated.useIncomeForSelfEmployment, isFalse);
+      expect(migrated.selfEmploymentExpensesMinor, 0);
+      expect(migrated.selfEmploymentProfitMinor, 500000);
+      expect(migrated.socialSecurityWagesMinor, 100000);
+      expect(migrated.medicareWagesMinor, 100000);
+      expect(migrated.federalPaidMinor, 1234);
+      expect(migrated.statePaidMinor, 2345);
+      final zero = (await encrypted.getTaxProfile(2025))!;
+      expect(zero.useIncomeForSelfEmployment, isFalse);
+      expect(
+        calculateTaxEstimate(
+          zero,
+          recordedIncomeMinor: 0,
+        ).selfEmploymentTaxMinor,
+        0,
+      );
+      final beforeEstimate = calculateTaxEstimate(
+        migrated,
+        recordedIncomeMinor: 0,
+      );
+      await encrypted.saveTaxProfile(migrated);
+      await encrypted.close();
+      encrypted = await FinanceRepository.open(
+        encryptedPath,
+        encryptionKey: key,
+      );
+      final reopened = (await encrypted.getTaxProfile(2026))!;
+      expect(reopened.toJson(), migrated.toJson());
+      expect(reopened.toJson()['version'], 2);
+      expect(
+        calculateTaxEstimate(reopened, recordedIncomeMinor: 0).totalTaxMinor,
+        beforeEstimate.totalTaxMinor,
+      );
+      final after = (await encrypted.getAccounts()).single;
+      expect((after.id, after.balanceMinor), (before.id, 8766));
+      expect(hasPlaintextSqliteHeader(encryptedPath), isFalse);
+    } finally {
+      await encrypted.close();
+      key.fillRange(0, key.length, 0);
     }
   });
 

@@ -455,6 +455,7 @@ void main() {
         useRecordedIncome: false,
         annualIncomeMinor: 10000000,
         includeSelfEmployment: true,
+        useIncomeForSelfEmployment: false,
         selfEmploymentProfitMinor: 10000000,
       ),
     );
@@ -471,7 +472,10 @@ void main() {
   test(
     'SE 400-dollar threshold applies after the 92.35-percent adjustment',
     () {
-      final profile = taxable(1000).copyWith(includeSelfEmployment: true);
+      final profile = taxable(1000).copyWith(
+        includeSelfEmployment: true,
+        useIncomeForSelfEmployment: false,
+      );
       expect(
         calculate(profile.copyWith(selfEmploymentProfitMinor: 40000))
             .selfEmploymentTaxMinor,
@@ -493,6 +497,7 @@ void main() {
   test('SE Social Security capacity is reduced by that worker wages', () {
     final profile = taxable(284500).copyWith(
       includeSelfEmployment: true,
+      useIncomeForSelfEmployment: false,
       selfEmploymentProfitMinor: 10000000,
       socialSecurityWagesMinor: 18450000,
       medicareWagesMinor: 18450000,
@@ -509,6 +514,7 @@ void main() {
       calculate(
         taxable(200000, year: 2025).copyWith(
           includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
           selfEmploymentProfitMinor: 20000000,
         ),
       ).selfEmploymentTaxMinor,
@@ -518,6 +524,7 @@ void main() {
       calculate(
         taxable(200000).copyWith(
           includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
           selfEmploymentProfitMinor: 20000000,
         ),
       ).selfEmploymentTaxMinor,
@@ -529,6 +536,7 @@ void main() {
     final both = calculate(
       taxable(400000, status: TaxFilingStatus.marriedJoint).copyWith(
         includeSelfEmployment: true,
+        useIncomeForSelfEmployment: false,
         selfEmploymentProfitMinor: 20000000,
         spouseSelfEmploymentProfitMinor: 20000000,
       ),
@@ -539,6 +547,7 @@ void main() {
     final mixed = calculate(
       taxable(384500, status: TaxFilingStatus.marriedJoint).copyWith(
         includeSelfEmployment: true,
+        useIncomeForSelfEmployment: false,
         selfEmploymentProfitMinor: 10000000,
         spouseSelfEmploymentProfitMinor: 10000000,
         socialSecurityWagesMinor: 18450000,
@@ -559,10 +568,11 @@ void main() {
       TaxFilingStatus.qualifyingSurvivingSpouse: 20000000,
     };
     for (final entry in thresholds.entries) {
-      final profile = taxable(
-        500000,
-        status: entry.key,
-      ).copyWith(includeSelfEmployment: true, medicareWagesMinor: entry.value);
+      final profile = taxable(500000, status: entry.key).copyWith(
+        includeSelfEmployment: true,
+        useIncomeForSelfEmployment: false,
+        medicareWagesMinor: entry.value,
+      );
       expect(calculate(profile).additionalMedicareTaxMinor, 0);
       expect(
         calculate(profile.copyWith(medicareWagesMinor: entry.value + 10000))
@@ -578,6 +588,7 @@ void main() {
       final result = calculate(
         taxable(500000).copyWith(
           includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
           selfEmploymentProfitMinor: 10000000,
           medicareWagesMinor: 20000000,
           federalCreditsMinor: 10000000000,
@@ -595,6 +606,7 @@ void main() {
       () => calculate(
         taxable(100).copyWith(
           includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
           selfEmploymentProfitMinor: 10001,
         ),
       ),
@@ -604,6 +616,7 @@ void main() {
       () => calculate(
         taxable(1000).copyWith(
           includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
           spouseSelfEmploymentProfitMinor: 10000,
         ),
       ),
@@ -613,6 +626,7 @@ void main() {
       () => calculate(
         taxable(1000).copyWith(
           includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
           spouseSocialSecurityWagesMinor: 1,
         ),
       ),
@@ -642,6 +656,156 @@ void main() {
       0,
     );
   });
+
+  test('automatic SE uses recorded income and refreshes without reentry', () {
+    const profile = TaxProfile(year: 2026, includeSelfEmployment: true);
+    final first = calculate(profile, recorded: 10000000);
+    expect(first.incomeMinor, 10000000);
+    expect(first.selfEmploymentProfitMinor, 10000000);
+    expect(first.selfEmploymentExpensesMinor, 0);
+    expect(first.selfEmploymentTaxMinor, 1412955);
+    expect(first.selfEmploymentDeductionMinor, 706478);
+    expect(first.federalTaxableMinor, 7683522);
+    expect(first.stateTaxableMinor, 8703522);
+    final refreshed = calculate(profile, recorded: 12000000);
+    expect(refreshed.incomeMinor, 12000000);
+    expect(refreshed.selfEmploymentProfitMinor, 12000000);
+    expect(refreshed.selfEmploymentTaxMinor, 1695546);
+    expect(refreshed.selfEmploymentDeductionMinor, 847773);
+    expect(profile.selfEmploymentProfitMinor, 0);
+  });
+
+  test('automatic business expenses reduce both tax bases exactly once', () {
+    const profile = TaxProfile(
+      year: 2026,
+      includeSelfEmployment: true,
+      additionalIncomeMinor: 1000000,
+      selfEmploymentExpensesMinor: 2000000,
+    );
+    final result = calculate(profile, recorded: 11000000);
+    expect(result.incomeMinor, 10000000);
+    expect(result.selfEmploymentProfitMinor, 10000000);
+    expect(result.selfEmploymentExpensesMinor, 2000000);
+    expect(result.selfEmploymentTaxMinor, 1412955);
+    expect(result.federalTaxableMinor, 7683522);
+    expect(result.stateTaxableMinor, 8703522);
+    expect(result.federalIncomeTaxMinor, 1161575);
+    expect(result.stateIncomeTaxMinor, 441183);
+    final personal = calculate(
+      profile.copyWith(
+        useFederalStandardDeduction: false,
+        useStateStandardDeduction: false,
+        federalDeductionsMinor: 200000,
+        stateDeductionsMinor: 300000,
+      ),
+      recorded: 11000000,
+    );
+    expect(personal.federalTaxableMinor, 9093522);
+    expect(personal.stateTaxableMinor, 8993522);
+    expect(personal.selfEmploymentTaxMinor, 1412955);
+  });
+
+  test(
+    'automatic mode manual income replaces recorded and additional income',
+    () {
+      final result = calculate(
+        const TaxProfile(
+          year: 2026,
+          includeSelfEmployment: true,
+          useRecordedIncome: false,
+          annualIncomeMinor: 12000000,
+          additionalIncomeMinor: 9999999,
+          selfEmploymentExpensesMinor: 2000000,
+        ),
+        recorded: maxTaxInputMinor + 1,
+      );
+      expect(result.incomeMinor, 10000000);
+      expect(result.selfEmploymentProfitMinor, 10000000);
+      expect(result.selfEmploymentTaxMinor, 1412955);
+    },
+  );
+
+  test('automatic mode ignores saved manual profit spouse and wage inputs', () {
+    for (final status in [
+      TaxFilingStatus.single,
+      TaxFilingStatus.marriedJoint,
+    ]) {
+      final result = calculate(
+        TaxProfile(
+          year: 2026,
+          filingStatus: status,
+          includeSelfEmployment: true,
+          selfEmploymentProfitMinor: 99999999,
+          spouseSelfEmploymentProfitMinor: 99999999,
+          socialSecurityWagesMinor: 18450000,
+          spouseSocialSecurityWagesMinor: 18450000,
+          medicareWagesMinor: 99999999,
+        ),
+        recorded: 10000000,
+      );
+      expect(result.selfEmploymentProfitMinor, 10000000);
+      expect(result.selfEmploymentTaxMinor, 1412955);
+      expect(result.additionalMedicareTaxMinor, 0);
+    }
+  });
+
+  test('automatic SE honors reversals threshold and excess expense limits', () {
+    const profile = TaxProfile(year: 2026, includeSelfEmployment: true);
+    final reversed = calculate(profile, recorded: -10000);
+    expect(reversed.incomeMinor, 0);
+    expect(reversed.selfEmploymentProfitMinor, 0);
+    expect(reversed.totalTaxMinor, 0);
+    final threshold = profile.copyWith(selfEmploymentExpensesMinor: 10000);
+    expect(calculate(threshold, recorded: 53312).selfEmploymentTaxMinor, 0);
+    expect(calculate(threshold, recorded: 53313).selfEmploymentTaxMinor, 6120);
+    final loss = calculate(
+      profile.copyWith(selfEmploymentExpensesMinor: 20000),
+      recorded: 10000,
+    );
+    expect(loss.selfEmploymentExpensesMinor, 20000);
+    expect(loss.incomeMinor, 0);
+    expect(loss.selfEmploymentTaxMinor, 0);
+    expect(loss.totalTaxMinor, 0);
+    expect(loss.notes.any((n) => n.contains('business-loss')), isTrue);
+  });
+
+  test('automatic SE applies wage cap and Additional Medicare itself', () {
+    final result = calculate(
+      const TaxProfile(year: 2026, includeSelfEmployment: true),
+      recorded: 30000000,
+    );
+    // 277,050 net earnings: 184,500 * 12.4% + 277,050 * 2.9%.
+    expect(result.selfEmploymentTaxMinor, 3091245);
+    expect(result.selfEmploymentDeductionMinor, 1545623);
+    // (277,050 - 200,000) * 0.9%.
+    expect(result.additionalMedicareTaxMinor, 69345);
+  });
+
+  test(
+    'disabled and manual modes ignore saved automatic business expenses',
+    () {
+      const profile = TaxProfile(
+        year: 2026,
+        selfEmploymentExpensesMinor: 2000000,
+        selfEmploymentProfitMinor: 10000000,
+      );
+      final disabled = calculate(profile, recorded: 10000000);
+      expect(disabled.incomeMinor, 10000000);
+      expect(disabled.selfEmploymentExpensesMinor, 0);
+      expect(disabled.selfEmploymentProfitMinor, 0);
+      final manual = calculate(
+        profile.copyWith(
+          includeSelfEmployment: true,
+          useIncomeForSelfEmployment: false,
+        ),
+        recorded: 10000000,
+      );
+      expect(manual.incomeMinor, 10000000);
+      expect(manual.selfEmploymentExpensesMinor, 0);
+      expect(manual.selfEmploymentProfitMinor, 10000000);
+      expect(manual.selfEmploymentTaxMinor, 1412955);
+    },
+  );
 
   test('large supported inputs retain exact integer cents', () {
     final result = calculate(
