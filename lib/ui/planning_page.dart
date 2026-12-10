@@ -7,6 +7,7 @@ import '../domain/models.dart';
 import '../domain/schedule_models.dart';
 import 'bank_connection_panel.dart';
 import 'cash_scenario_dialog.dart';
+import 'tax_estimate_page.dart';
 import 'entry_dialogs.dart';
 import 'ui_components.dart';
 
@@ -131,6 +132,18 @@ class _PlanningPageState extends State<PlanningPage> {
               spacing: 10,
               runSpacing: 10,
               children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('planning-tax-estimate'),
+                  onPressed: c.saving || c.loading
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => TaxEstimatePage(controller: c),
+                          ),
+                        ),
+                  icon: const Icon(Icons.calculate_outlined, size: 18),
+                  label: const Text('Tax estimate'),
+                ),
                 OutlinedButton.icon(
                   key: const ValueKey('try-cash-scenario'),
                   onPressed: c.saving || c.loading || liquid.isEmpty

@@ -52,6 +52,7 @@ Category rules change only categories. Provenance protects manual and file-defin
 | 6 | Semantic revisions, reconciliations, reviewed matches, category splits, guarded undo, OFX receipts, CSV mappings and observed net-worth history |
 | 7 | Optional calendar-month spending goals by category |
 | 8 | Reversible duplicate-bank exclusions and reporting-view filtering |
+| 9 | Encrypted annual tax profiles; existing financial records are preserved |
 
 Schema migrations are separate from plaintext-to-SQLCipher conversion. They preserve identity, rows, foreign keys and existing constraints; transactional validation refuses unsupported layouts. The schema-v3 account constraint widening preserves the original table definition, custom indexes/triggers/views and references. Later migrations add tables rather than rebuild the ledger.
 
@@ -159,3 +160,11 @@ The Windows secure-storage plugin is narrowly vendored from version 4.2.2. Its d
 ## Verification
 
 Use the official Dart/Flutter MCP for analysis and tests. The fixture MCP operates only on temporary owned databases. Native probes use an isolated synthetic entry point and vault path; never launch the normal app unattended to test a migration. Always rebuild `lib/main.dart` after a probe before packaging. `VALIDATION.md` records results, benchmark limitations and remaining platform/provider work.
+
+## Annual tax estimates
+
+Schema v9 adds a strictly validated, bounded, versioned JSON profile per calendar year in the existing encrypted database. It does not alter ledger rows or connector credentials. All prior additive migrations and the tax-table migration share the existing atomic upgrade path; a reserved-object conflict rolls back the upgrade. Portable backups include tax profiles.
+
+Tax income uses the same canonical ledger/allocation semantics as reports: signed income reversals and valid splits survive, while transfers, pending/review records, retired imports and excluded duplicate accounts do not count. The year query is independent of UI report filters. Profile/income requests use workspace identity guards; calculation itself is pure integer-cent arithmetic with pinned 2025/2026 rule sets. No network call or geolocation is needed.
+
+The state registry distinguishes verified calculation, no general ordinary-income tax for the selected years, and an unknown state estimate requiring an explicit manual amount. Unknown is not zero. Separate federal/state balances prevent one authority's refund from concealing tax due to another.

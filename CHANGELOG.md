@@ -1,5 +1,16 @@
 # Lantern changes
 
+## 0.6.0 preview - offline annual tax estimates
+
+- Open Tax estimate from Overview or Planning. Choose a calendar tax year, state and filing status independently of Overview filters.
+- Treat recorded posted income as ordinary taxable income under an explicit assumption, with signed reversals and split-category review. Transfers, pending/review records, retired imports and excluded duplicates do not contribute. Manual annual income and additional expected income are available.
+- Apply verified 2025/2026 federal and California rate schedules and basic standard deductions, or enter separate total federal/state deductions. Unsupported state calculations require a manual state estimate and never silently become zero.
+- Estimate optional self-employment tax per spouse, remaining Social Security wage capacity, the half-SE-tax deduction, and Additional Medicare Tax. Business profit must already be included in the income total.
+- Show annual estimated tax and separate federal/state balances after withholding and payments. Nonrefundable income-tax credits do not erase SE tax or California's high-income surcharge; a federal refund never hides state tax due.
+- Save one profile per year inside the encrypted database. Schema v9 adds only the tax-profile table; existing financial records, bank links and credentials remain intact. Profiles travel in encrypted backups. Older releases cannot open a v9 database.
+- No added dependency, server, bank API product, location tracking or tax-data upload. Rules are bundled and year-specific. This is a planning calculator, not tax-return preparation.
+- Fix the release verifier's shutdown/inspection race and check the current database schema version when validating native packages.
+
 ## 0.5.2 preview - bank controls, offline planning and performance
 
 - Disconnect one bank from its quick action or management card. The confirmation names the selected link; other banks and all saved financial records remain intact. Saved balances remain in totals unless separately excluded.

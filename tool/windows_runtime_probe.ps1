@@ -25,7 +25,7 @@ try {
     # Only the process handle returned here is stopped below. Existing previews
     # and all other cashflow.exe processes are left alone.
     $nativeReportPath = Join-Path $artifact ('synthetic-result-' + [guid]::NewGuid().ToString('N') + '.json')
-    $probeProcess = Start-Process -FilePath $executable -ArgumentList @('--report', ('"' + $nativeReportPath + '"')) -WorkingDirectory $artifact -PassThru -WindowStyle Hidden
+    $probeProcess = Start-Process -FilePath $executable -ArgumentList @('--report', ('"' + $nativeReportPath + '"'), '--inspect-modules') -WorkingDirectory $artifact -PassThru -WindowStyle Hidden
     $report.pid = $probeProcess.Id
     $deadline = [datetime]::UtcNow.AddSeconds(15)
     do {
@@ -58,7 +58,9 @@ try {
     while (-not (Test-Path -LiteralPath $nativeReportPath -PathType Leaf) -and [datetime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 100
         $probeProcess.Refresh()
-        if ($probeProcess.HasExited) { throw 'Synthetic probe exited before completing native checks.' }
+        if ($probeProcess.HasExited -and -not (Test-Path -LiteralPath $nativeReportPath -PathType Leaf)) {
+            throw "Synthetic probe exited before completing native checks (exit $($probeProcess.ExitCode))."
+        }
     }
     if (-not (Test-Path -LiteralPath $nativeReportPath -PathType Leaf)) { throw 'Synthetic native checks did not finish.' }
     $report.nativeSecurity = Get-Content -LiteralPath $nativeReportPath -Raw | ConvertFrom-Json

@@ -1,8 +1,55 @@
-# Verification status - December 4-7, 2026
+# Verification status - December 9, 2026
 
 Windows x64; Flutter 3.50.2, Dart 3.14.2 and Visual Studio 2022. Measurements below
 come from this development machine and synthetic records, never a personal or
 connected bank database. `Cashflow` remains the internal project name.
+
+## 0.6.0 offline annual tax estimates - December 9, 2026
+
+The complete WSL official Dart/Flutter MCP suite passed **464 tests, zero
+failures, five Windows-specific skips**, with clean lib/test analysis. The
+native Windows focused suite passed **52 tests, zero failures or skips**,
+including all new tax calculation/storage tests and the five Windows vault
+checks. All fixtures were temporary and synthetic; no personal financial
+database or live bank credentials were opened.
+
+The 56 new tax checks cover independently sourced 2025/2026 federal brackets,
+California published schedules/examples, deduction replacement, per-authority
+overpayments, unsupported-state propagation, optional per-spouse SE wage caps,
+Additional Medicare thresholds, surcharge/credit separation and exact amounts.
+They also cover encrypted profile persistence, v8-to-v9 migration preserving
+bank metadata and ledger identity, reserved-object rollback, malformed data,
+portable backup/restore, signed income reversals, valid/stale splits, pending
+and review exclusions, duplicate-bank exclusions and calendar-year boundaries.
+
+Responsive widget checks pass at 390 and 1280 pixels. The reviewed screenshots
+are generated from synthetic figures. Workflow tests cover save/reopen/reset,
+live income refresh, explicit manual income replacement, unsaved navigation,
+canceled year selection, inactive invalid inputs and unavailable current-year
+rules. A federal overpayment remains separate from a California bill.
+
+Resolved during verification: manual annual income previously retained an
+additional-income amount, canceled dropdown changes could mislabel the active
+year, inactive inputs could block calculation, and tax-card controls needed
+their own Material ancestor. The final full run includes these corrections.
+
+Evidence: `outputs/validation/dart-mcp-wsl-v060-final.json`,
+`dart-mcp-windows-v060-final.json`, `dart-mcp-tax-storage.json`,
+`dart-mcp-tax-calculations.json`, and their referenced event files.
+
+The isolated Windows release probe also passed **1/1** through MCP: real DPAPI,
+stable isolated storage paths, SQLCipher, schema-v9 reopening, exact balances,
+app-local C++/database DLLs and temporary-fixture cleanup. The test helper now
+accepts an explicit, bounded module-inspection window so its normal automatic
+exit cannot race DLL enumeration. Standalone report mode still exits normally.
+Evidence: `dart-mcp-packaging-v060.json` and
+`portable-runtime-probe-v060.json`. No normal consumer application was launched
+during these checks.
+
+Tax estimates are not return preparation: automatic ordinary-income coverage
+is federal/California plus the documented zero-ordinary-income states for
+2025/2026. Other states require a manual amount; unmodeled credits, deductions,
+local/investment taxes and residency cases are disclosed in the app and guide.
 
 ## 0.5.2 bank controls, planning and performance - December 7, 2026
 

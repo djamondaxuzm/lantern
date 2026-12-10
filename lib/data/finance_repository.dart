@@ -19,6 +19,7 @@ import '../domain/integrity_models.dart';
 import '../domain/insight_models.dart';
 import '../domain/ofx_models.dart';
 import '../domain/csv_profile.dart';
+import '../domain/tax_models.dart';
 import 'csv_codec.dart';
 import 'ofx_codec.dart';
 import 'finance_allocation_sql.dart';
@@ -41,8 +42,9 @@ part 'finance_transfer_matching.dart';
 part 'finance_insights.dart';
 part 'finance_ofx.dart';
 part 'finance_csv_profiles.dart';
+part 'finance_taxes.dart';
 
-const currentFinanceSchemaVersion = 8;
+const currentFinanceSchemaVersion = 9;
 
 const _insertLedgerSql = '''
   INSERT INTO ledger (id, account_id, occurred_on, payee, category, kind, amount_minor, note, is_pending, transfer_group)
@@ -556,6 +558,7 @@ class _Database {
       _atomic(() {
         _migrateSpendingGoalsSchema();
         _migrateBankRecoverySchema();
+        _migrateTaxSchema();
         _validateLegacyDatabase(db);
       });
       db.execute('PRAGMA journal_mode = WAL');
@@ -588,6 +591,10 @@ class _Database {
 
   Object? handle(String method, Map<String, Object?> args) => switch (method) {
     'accounts' => _accounts(),
+    'taxProfile' => _getTaxProfile(args['year'] as int),
+    'taxProfileSave' => _saveTaxProfile(args['profile'] as TaxProfile),
+    'taxProfileDelete' => _deleteTaxProfile(args['year'] as int),
+    'taxIncome' => _getTaxIncome(args['year'] as int),
     'spendingGoals' => _loadSpendingGoals(args['now'] as DateTime),
     'spendingGoalSave' => _saveSpendingGoal(args),
     'spendingGoalDelete' => _deleteSpendingGoal(args['category'] as String),

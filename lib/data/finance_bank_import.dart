@@ -58,6 +58,7 @@ void _validateLegacyDatabase(Database database) {
   if (version >= 6) _validateIntegritySchema(database);
   if (version >= 7) _validateSpendingGoalsSchema(database);
   if (version >= 8) _validateBankRecoverySchema(database);
+  if (version >= 9) _validateTaxSchema(database);
   final columns = {
     'accounts': {
       'id',

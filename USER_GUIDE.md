@@ -159,6 +159,28 @@ saved plan. Reopen the dialog after syncing to use newer balances. Estimates
 include only saved plans and your temporary changes, so allow for variable
 spending and bank delays.
 
+## Estimate annual taxes
+
+Open **Overview > Tax estimate** or **Planning > Tax estimate**. It works offline and does not request your location or send financial information to a tax service.
+
+1. Select **2025 or 2026**, your full-year resident state and filing status. Personal tax years here mean January 1 through December 31.
+2. Use **recorded income** from included accounts, or enter a full annual income amount. Under the chosen assumption, posted income is treated as ordinary taxable income. Review the category totals. Transfers, pending/review records, retired imports and excluded duplicate accounts stay out; income reversals reduce the total.
+3. When using recorded income, add income you expect or know is missing. Manual annual income replaces both the recorded amount and those additions. Lantern does not extrapolate a partial import into a full year. Bank payroll deposits are often net of withholding; use gross taxable wages from payroll records when that applies.
+4. Choose the basic standard deduction or enter a **total deduction amount**, separately for federal and state. A custom total replaces the standard deduction; it is not added to it. Eligibility, itemized limits, QBI, additional age/blindness deductions and state adjustments are your responsibility.
+5. Enter federal and state withholding/estimated payments separately. Optional nonrefundable credits reduce regular income tax, not self-employment tax or California's high-income surcharge.
+6. If applicable, enable **self-employment** and enter net business profit already included in the income above. For joint filers, enter each spouse separately. Enter Social Security wages per person and combined Medicare wages to apply the remaining wage caps and Additional Medicare threshold. The half-SE-tax deduction is automatic; do not add it again to the deduction fields. Include any Additional Medicare withholding in the federal paid amount.
+7. Save the year's inputs. Reopening loads them from the encrypted workspace and refreshes recorded income. Reset removes only this year's tax profile.
+
+The result shows estimated annual tax, then each authority's remaining balance or potential refund. A federal overpayment does not automatically settle a state bill.
+
+### Rule coverage and limits
+
+Automatic 2025/2026 ordinary-income calculations cover U.S. federal tax and California. Alaska, Florida, Nevada, New Hampshire, South Dakota, Tennessee, Texas, Washington and Wyoming have no general individual ordinary-income tax for these years; separate business, local and investment taxes remain outside this calculation. Washington capital-gains tax is not included. Other states stay explicitly incomplete until you enter a verified annual state-tax amount after credits.
+
+This is a planning estimate using progressive rate schedules, not a filed return or a payment instruction. Tax-table rounding, refundable credits, AMT, preferential capital gains/dividends, NIIT, corporate taxes, local taxes, part-year/multistate allocation, penalties and payment deadlines are not modeled. The ordinary-income assumption may not fit investment sales, gifts or reimbursements. Automatic self-employment covers the regular method, not optional farm/church methods, special exemptions or loss carryforwards. Unsupported tax years never reuse another year's rates.
+
+Rule links are available within the screen: [IRS 2025/2026 federal schedules](https://www.irs.gov/irb/2025-45_IRB), [California 2026 rate schedules](https://www.ftb.ca.gov/forms/2026/2026-540-tax-rate-schedules.pdf), [California 2025 rate schedules](https://www.ftb.ca.gov/forms/2025/2025-540-tax-rate-schedules.pdf), [Schedule SE](https://www.irs.gov/instructions/i1040sse), and [Additional Medicare Tax](https://www.irs.gov/instructions/i8959).
+
 ## Review changes or undo a mistake
 
 Open **Transactions → Change history**. Supported changes made in this version appear with their affected-entry count. Choose **Undo change** and confirm after reading the description.

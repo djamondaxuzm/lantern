@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'data/finance_repository.dart';
 import 'domain/models.dart';
+import 'domain/tax_models.dart';
 import 'domain/bank_models.dart';
 import 'domain/budget_models.dart';
 import 'domain/bank_connection_preview.dart';
@@ -656,6 +657,20 @@ class AppController extends ChangeNotifier {
     }
     return result;
   }
+
+  Future<TaxProfile?> getTaxProfile(int year) =>
+      _workspaceRead((repository) => repository.getTaxProfile(year));
+
+  Future<TaxIncomeSummary> getTaxIncome(int year) =>
+      _workspaceRead((repository) => repository.getTaxIncome(year));
+
+  Future<void> saveTaxProfile(TaxProfile profile) {
+    validateTaxProfile(profile);
+    return _mutate(() => _repository.saveTaxProfile(profile));
+  }
+
+  Future<void> deleteTaxProfile(int year) =>
+      _mutate(() => _repository.deleteTaxProfile(year));
 
   Future<void> loadSpendingGoals() async {
     if (_closed) return;

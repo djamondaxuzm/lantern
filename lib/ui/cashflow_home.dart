@@ -19,6 +19,7 @@ import 'import_export_dialogs.dart';
 import 'backup_dialogs.dart';
 import 'rules_page.dart';
 import 'insights_page.dart';
+import 'tax_estimate_page.dart';
 import 'integrity_page.dart';
 import 'transaction_integrity_dialogs.dart';
 import 'ofx_import_dialog.dart';
@@ -1045,16 +1046,31 @@ class _CashflowHomeState extends State<CashflowHome> {
     return [
       _netWorth(),
       const SizedBox(height: 14),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: OutlinedButton.icon(
-          key: const ValueKey('open-insights'),
-          onPressed: () => Navigator.of(context).push<void>(
-            MaterialPageRoute(builder: (_) => InsightsPage(controller: c)),
+      Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          OutlinedButton.icon(
+            key: const ValueKey('open-insights'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => InsightsPage(controller: c)),
+            ),
+            icon: const Icon(Icons.insights_outlined),
+            label: const Text('Explore insights & history'),
           ),
-          icon: const Icon(Icons.insights_outlined),
-          label: const Text('Explore insights & history'),
-        ),
+          OutlinedButton.icon(
+            key: const ValueKey('open-tax-estimate'),
+            onPressed: c.saving
+                ? null
+                : () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => TaxEstimatePage(controller: c),
+                    ),
+                  ),
+            icon: const Icon(Icons.calculate_outlined),
+            label: const Text('Tax estimate'),
+          ),
+        ],
       ),
       const SizedBox(height: 22),
       _filters(),

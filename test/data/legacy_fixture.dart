@@ -39,6 +39,7 @@ void makeVersion5Fixture(Database db) {
 
 /// Restore the exact pre-goals, pre-duplicate-exclusion schema in owned fixtures.
 void makeVersion6Fixture(Database db) {
+  makeVersion8Fixture(db);
   db.execute('DROP TABLE IF EXISTS bank_connection_exclusions');
   db.execute('DROP TABLE IF EXISTS spending_goals');
   db.execute('DROP VIEW ledger_read');
@@ -48,4 +49,10 @@ void makeVersion6Fixture(Database db) {
     FROM ledger l LEFT JOIN bank_transactions b ON b.ledger_id=l.id WHERE COALESCE(b.active,1)=1''',
   );
   db.userVersion = 6;
+}
+
+/// Remove only the additive tax profile table from owned synthetic fixtures.
+void makeVersion8Fixture(Database db) {
+  db.execute('DROP TABLE IF EXISTS tax_profiles');
+  db.userVersion = 8;
 }
